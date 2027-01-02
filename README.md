@@ -101,7 +101,7 @@ change is quick to check and a lower layer can't use a higher one. Each layer us
  ────────────────────────────────────────────────────────────────────────────────────────────────────────
  rumi-thermal         temperature: steady and transient conduction
  rumi-structural      displacement and stress from temperature and loads; vibration
- rumi-fem             elements, assembly, constraints, sparse direct solve (faer)
+ rumi-fem             elements, assembly, constraints, sparse solves (faer, and CG for large elastic systems)
  ────────────────────────────────────────────────────────────────────────────────────────────────────────
  rumi-mesh-inhouse    STEP or dimensions to tetrahedra, with rumi-mesh-surf (surface) and rumi-mesh-tet (volume);
                       lens shapes to hexahedra and wedges

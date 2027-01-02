@@ -67,6 +67,17 @@ those cells.
   `∫ N_i b dV` of the per-node `body_force` (N/m³, linear per tet); `fixed` is `(node, Axis, u)` per
   displacement component (rollers, clamps). Returns u per node in mm. It is `solve_elastic_with` with
   `ElasticOptions::default()`.
+- Large elastic solves (CR #3664, `src/iterative.rs`): every elastic solve, isotropic or general, with more than
+  `ITERATIVE_ABOVE` (300,000) free unknowns runs by conjugate gradients with an incomplete Cholesky
+  preconditioner (no fill, on the matrix scaled to a unit diagonal, its diagonal shifted when the factorization
+  breaks down), to a relative residual of `ITERATIVE_RESIDUAL`, and by faer's sparse Cholesky when that does not
+  converge. At or below the limit it is the sparse Cholesky, bit for bit as before. One thread, fixed order, so a
+  run reproduces its bits; above the limit they differ from the direct solve's in the last digits (relative L2
+  6.7e-11 on the joined Cooke at 999,120 unknowns). Conjugate gradients would settle on one of the many
+  solutions of a model left free to move whose load balances (thermal strain alone, say), so above the limit a
+  check refuses it first (CR #3695): `Singular` when a rigid motion of some part (cells joined through shared
+  nodes) satisfies the fixed components and the constraint rows and strains no bond. It does not see a mechanism
+  inside a part (cells that meet in a node or an edge alone). The constants are in `rumi_core::tolerance`.
 - `solve_elastic_with(mesh, material, loads, fixed, &ElasticOptions)`: the same, with the Hex8 formulation
   chosen by `ElasticOptions`'s `hex8: Hex8` (`Hex8::Full`, 2×2×2 Gauss, the default, or `Hex8::Incompatible`, the trilinear element plus nine
   incompatible modes condensed per element, softer in bending; ADR-0059). Hexes and wedges are isoparametric (`hex8`, `wedge6`): ∫BᵀDB by each kernel's rule (under `Hex8::Incompatible` the condensed `K_uu − K_uα K_αα⁻¹ K_αu`), ΔT and
@@ -286,7 +297,11 @@ those cells.
   kernels `scalar_tet4` and `scalar_tet10` are the ones row AS's capacity matrix will take.
 
 ## Test
-`cargo test -p rumi-fem`. The unit tests in `src/pyramid5.rs` join hexes, pyramids and tets in one cube: a
+`cargo test -p rumi-fem`. The unit tests in `src/iterative.rs` check the iterative solve on small systems: a
+uniform strain on a Kuhn box, Kershaw's 4×4 matrix (its unshifted incomplete factorization breaks down), and the
+direct solve's bits when the iterations run out or the system is at the limit; and the refusal of a model left
+free to move above the limit (no support, one rotation free, one part of two free, a layer without shear) beside
+the acceptance of one held by supports or by constraint rows. The unit tests in `src/pyramid5.rs` join hexes, pyramids and tets in one cube: a
 linear T is exact to round-off (also with the interior grid nodes moved), a manufactured T converges at the
 linear elements' orders, one pyramid's reactions give its volume as a third of base times height and the flow
 into its apex, and a pyramid corner that is a `tet_mids` node is `MidNodeInCell`. Elasticity on pyramids:

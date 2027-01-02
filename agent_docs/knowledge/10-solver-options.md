@@ -89,7 +89,17 @@ Findings:
   ν → 0.5, slender parts) conditions worse, so read the iteration counts as a lower bound.
 - For plan #25's meshes (about 30k DOF at most), Cholesky takes 0.5 to 1.6 s: fine. Past about 10^5 DOF
   in elasticity, CG with a stronger preconditioner (kryst or an in-house one) or a nested-dissection
-  ordering is the next step.
+  ordering is the next step (elasticity past 300,000 now has one, below).
+
+### Large elastic solves (CR #3664, #3688)
+`rumi-fem` solves an elastic system of more than `ITERATIVE_ABOVE` (300,000) free unknowns by its own
+conjugate gradients with an incomplete Cholesky preconditioner (`src/iterative.rs`), and falls back to
+`sp_cholesky` when that does not converge. faer has no incomplete factorization, and its CG takes a
+preconditioner the caller writes anyway. Measured in the trial of CR #3664 on the joined Cooke at 0.5 mm, on a
+16 GB Mac: 999,120 unknowns in 2.5 min against about 27 min direct (1,703 iterations, shift 0.016), and
+1,059,000 all-tet unknowns in 2.6 min against about 37 min (1,614 iterations, shift 0.032), displacements equal
+to 6.7e-11 in relative L2. At about 150,000 unknowns: 8 s against 19 s. The unshifted factorization breaks down
+on these meshes, so the shift is needed in practice. Conduction, transient and modal solves stay direct.
 
 ### Quirks found (also for `11-quirks.md`)
 - faer 0.24.4 `matrix_free::conjugate_gradient` with `InitialGuessStatus::Zero` never writes b into its

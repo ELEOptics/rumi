@@ -330,6 +330,40 @@ pub const TIE_REACH: ParamTol = ParamTol(Param::new(0.1));
 /// result by its own coefficient error (1e-6 or more).
 pub const MPC_ROUND_OFF_REL: RelTol = RelTol(Ratio::new(1e-12));
 
+/// An elastic solve with more free unknowns than this runs by conjugate gradients with an incomplete Cholesky
+/// preconditioner, not by the direct solve (`rumi_fem`, CR #3664). 300,000 (count): the direct solve's factor
+/// outgrows a 16 GB laptop's speed near a million unknowns (27 to 37 min against 2.5 min measured), and every
+/// mesh at or under this size keeps the direct solve's bits.
+pub const ITERATIVE_ABOVE: usize = 300_000;
+
+/// Conjugate gradients stop when `‖b − A x‖₂ / ‖b‖₂`, of the system scaled to a unit diagonal, is at most this
+/// (dimensionless, relative). 1e-12: on the joined Cooke's million unknowns the displacements then equal the
+/// direct solve's to 6.7e-11 in relative L2 (CR #3664), five decades inside [`XCHECK_U_REL`].
+pub const ITERATIVE_RESIDUAL: RelTol = RelTol(Ratio::new(1e-12));
+
+/// The first shift added to the unit diagonal when the incomplete Cholesky factorization breaks down, doubled
+/// until it does not (dimensionless, relative to the diagonal). 1e-3: the Cooke's systems needed 0.016 and
+/// 0.032 (CR #3664), so it starts a few doublings under them, and a smaller shift preconditions better.
+pub const ITERATIVE_SHIFT: RelTol = RelTol(Ratio::new(1e-3));
+
+/// The most shifts the incomplete factorization tries before the direct solve takes over. 20 (count): the last
+/// is [`ITERATIVE_SHIFT`] × 2¹⁹ = 524, over the off-diagonal row sum of a unit-diagonal stiffness (a few
+/// hundred entries, each under 1), so a finite positive definite matrix factors before it; one with a
+/// non-finite entry never does.
+pub const ITERATIVE_MAX_SHIFTS: usize = 20;
+
+/// The most conjugate-gradient iterations before the direct solve takes over. 5,000 (count): the Cooke at
+/// 999,120 and 1,059,000 unknowns took 1,703 and 1,614, and at 147,542 took 733 (CR #3664), so it is about
+/// three times the largest measured, and costs a few minutes when it does run out.
+pub const ITERATIVE_MAX_ITERATIONS: usize = 5_000;
+
+/// Above [`ITERATIVE_ABOVE`], a rigid motion of a model's parts counts as free when the supports, rows and
+/// bond layers hold it with at most this much of the most they hold any (dimensionless, relative: the smallest
+/// eigenvalue of their quadratic form over its largest diagonal, CR #3695). 1e-12: round-off leaves a free
+/// motion near 1e-16 of it, and supports spread over only a hundredth of a part's size hold a rotation by about
+/// 1e-4, against a largest diagonal of at most the number of held components (1e6 would leave 1e-10).
+pub const RIGID_MOTION_REL: RelTol = RelTol(Ratio::new(1e-12));
+
 /// The mean stress normal to a bolt's pretension cut (each cut triangle's mean of its corners' nodal stress,
 /// area-weighted) equals `F / A`, A the cut's mesh area, when the relative miss is at most this
 /// (dimensionless, relative). 0.00493: the scripted joint (`fixtures/step/bolt/bolted_joint.step`, shank radius

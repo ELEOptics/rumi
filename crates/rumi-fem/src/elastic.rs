@@ -1,13 +1,13 @@
 //! Linear isotropic elasticity on Tet4 (and Tet10, Hex8, Wedge6, Pyramid5) with thermal-strain and body-force loads: element stiffness,
-//! vector assembly, per-component Dirichlet by elimination and a sparse Cholesky solve.
+//! vector assembly, per-component Dirichlet by elimination and a sparse Cholesky solve (conjugate gradients
+//! above `rumi_core::tolerance::ITERATIVE_ABOVE` free unknowns, `iterative`).
 //!
 //! Voigt order `[xx, yy, zz, xy, yz, zx]`, engineering shear strains. SI inside: m, Pa, N.
 
 use std::collections::BTreeMap;
 
-use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
-use faer::{Mat, Side};
+use rumi_core::tolerance::{ITERATIVE_ABOVE, ITERATIVE_MAX_ITERATIONS};
 use rumi_core::{BodyForce, Cte, Force, Length, Ratio, Stress, Temperature};
 use rumi_mesh::{Axis, VolumeMesh};
 
@@ -16,7 +16,7 @@ use crate::mpc::{Constraint, Element, Reduction, Scatter};
 use crate::shared_edges::shared_edge_rows;
 use crate::tet4::{self, Xyz};
 use crate::{Error, Integration};
-use crate::{hex8, pyramid5, tet10, wedge6};
+use crate::{hex8, iterative, pyramid5, tet10, wedge6};
 
 /// Strain-displacement rows of one node with shape-function gradient `g`: `ε = Σ_i B_i u_i`.
 pub(crate) fn b(g: Xyz) -> [[f64; 3]; 6] {
@@ -332,7 +332,11 @@ impl ExtraLoads<'_> {
 /// `f_ac = V/20 · (b_ac + Σ_d b_dc)`.
 ///
 /// The fixed components must remove every rigid-body motion of every connected part, and every free
-/// node must belong to a cell; otherwise this returns [`Error::Singular`]. A `temperature` or `body_force`
+/// node must belong to a cell; otherwise this returns [`Error::Singular`]. Above
+/// `rumi_core::tolerance::ITERATIVE_ABOVE` free unknowns the system is solved by conjugate gradients with an
+/// incomplete Cholesky preconditioner (directly when that does not converge), after a check that refuses a
+/// rigid-body motion left free; that check does not see a mechanism inside a part (cells that meet in a node or
+/// an edge alone), which may then return one of its solutions. A `temperature` or `body_force`
 /// that is not one value per node, or a `material` that is not one per cell (then `nodes` is the cell
 /// count), returns [`Error::SourceLength`].
 ///
@@ -784,6 +788,32 @@ pub(crate) fn solve_system(
     layers: impl Fn(&[Xyz]) -> Result<Vec<ElementSystem>, Error>,
     system: impl Fn(&[Xyz], usize) -> Result<ElementSystem, Error>,
 ) -> Result<Constrained, Error> {
+    solve_system_above(
+        ITERATIVE_ABOVE,
+        mesh,
+        loads,
+        extra,
+        fixed,
+        rows,
+        gap_force,
+        layers,
+        system,
+    )
+}
+
+/// [`solve_system`] with its size limit for the iterative solve given.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn solve_system_above(
+    above: usize,
+    mesh: &VolumeMesh,
+    loads: &Loads<'_>,
+    extra: &ExtraLoads<'_>,
+    fixed: &[(usize, Axis, Length)],
+    rows: &[Constraint],
+    gap_force: &[Force],
+    layers: impl Fn(&[Xyz]) -> Result<Vec<ElementSystem>, Error>,
+    system: impl Fn(&[Xyz], usize) -> Result<ElementSystem, Error>,
+) -> Result<Constrained, Error> {
     let &Loads {
         temperature,
         body_force,
@@ -846,23 +876,22 @@ pub(crate) fn solve_system(
         Some(red) => (red.n_free(), red.scatter(&elements, &load)),
         None => direct_scatter(&elements, &load, &prescribed),
     };
+    let cells = mesh.cell_count();
+    if n_free > above && iterative::moves_freely(&xyz, &elements, cells, &prescribed, rows) {
+        return Err(Error::Singular {
+            detail: "the supports leave a rigid-body motion of a connected part free".to_string(),
+        });
+    }
     drop(elements);
 
-    let mut x = vec![0.0; n_free];
+    let mut x = Vec::new();
     if n_free > 0 {
         let k_ff = SparseColMat::<usize, f64>::try_new_from_triplets(n_free, n_free, &triplets)
             .map_err(|e| Error::Singular {
                 detail: format!("{e:?}"),
             })?;
         drop(triplets);
-        let llt = k_ff.sp_cholesky(Side::Lower).map_err(|e| Error::Singular {
-            detail: format!("{e:?}"),
-        })?;
-        let mut b = Mat::<f64>::from_fn(n_free, 1, |i, _| rhs[i]);
-        llt.solve_in_place(b.as_mut());
-        for (i, xi) in x.iter_mut().enumerate() {
-            *xi = b[(i, 0)];
-        }
+        x = iterative::solve_with(&k_ff, &rhs, above, ITERATIVE_MAX_ITERATIONS)?;
     }
     let mut u = match &reduction {
         Some(red) => red.expand(&x),
@@ -884,7 +913,7 @@ pub(crate) fn solve_system(
 /// [`Reduction::scatter`] for no rows: `K_ff` and `f_f` by eliminating the prescribed dofs one term at a
 /// time, in the order the solve always did, so a solve without rows keeps its bits. Returns the number of
 /// free dofs with them.
-fn direct_scatter(
+pub(crate) fn direct_scatter(
     elements: &[Element],
     load: &[f64],
     prescribed: &[Option<f64>],

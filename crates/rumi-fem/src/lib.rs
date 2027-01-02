@@ -29,6 +29,7 @@ mod assemble;
 mod elastic;
 mod general;
 mod hex8;
+mod iterative;
 mod mass;
 mod material;
 mod modal;
@@ -249,7 +250,7 @@ pub enum Error {
     /// fixed temperature and no convective face, or displacement components that leave a rigid-body
     /// motion free), a free node is in no cell, or a cell is degenerate.
     Singular {
-        /// What the sparse Cholesky reported.
+        /// What the sparse Cholesky reported, or which motion the supports leave free.
         detail: String,
     },
 }
