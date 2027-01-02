@@ -83,7 +83,7 @@ None. No ADR, no core change, no new dependency.
 
 ## Milestones
 
-### M1: A side with two poles is refused by name GitHub: `P3698 M1: A side with two poles is refused by name`
+### M1: A side with two poles is refused by name ✅ done 2027-01-02 GitHub: `P3698 M1: A side with two poles is refused by name`
 
 Demo: `cargo test -p rumi-step --test own_seam` passes with the three new tests; the PR shows the NIST scoreboard and `rumi mesh`'s messages on the
 whole ellipsoid before and after, `gmsh` and `inhouse`: save `ellipsoid_hole.step` with Ground truth's three replacements as `$TMPDIR/ellipsoid.step`, write
@@ -111,3 +111,5 @@ The acceptance tests are written and passed in the item's one commit, never comm
 - 2027-01-01 critique on fable: 8 findings, none blocking, all applied: O2's input measured and named exactly (1), its closed form's reason (2), O3's command and its expected `FAILED` (3), the cost of recording (4), the by-hand work in the item (5), the demo's commands (6), the 292 reads kept in the README (7), "a second joint at a collapsed row" (8). Its Approach alternative, refusing before the fit, is rejected: no shorter and not tried.
 - 2027-01-01 headless: plan approved, the acceptance tests and their oracles with it (row: Choose, add or reorder rows).
 - 2027-01-01 headless: CR #3705 accepted, fix item #3707 added to M1; the pole the guard misses is backlog #3706 (row: Split, CR triage, commit order, wave dispatch).
+- 2027-01-02 headless: review M1 round 2 says 0 blocking, nothing pulled in; CR #3705 resolved by #3707.
+- 2027-01-02 headless: M1 accepted; every oracle is a machine's. O3 on 04376de3: 32 matched, 0 mismatched, 0 refused, 1 OCCT-refused (row: milestone acceptance within the plan).
