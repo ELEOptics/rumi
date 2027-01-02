@@ -2756,7 +2756,8 @@ impl Solid<'_> {
     /// are chained, so the seam's two uses land on the two ends of the closed direction. A loop off by a period (a
     /// joint or a seam trim half a period or more off, or another trim past the surface's range by more than the
     /// loop's largest joint gap) is [`Error::Unsupported`] naming the surface; a smaller gap reads, widened by
-    /// `build()` (ADR-0045).
+    /// `build()` (ADR-0045). A loop with a second joint at a collapsed row (a pole) is `Unsupported` too, naming
+    /// the surface.
     fn own_seam_trims(
         &mut self,
         face: u64,
@@ -2812,10 +2813,16 @@ impl Solid<'_> {
         // A joint refuses only when it is off by a period, half of one or more: `build()` widens and reports any
         // smaller gap (ADR-0045). The largest gap says how far past the range's end the loop may then run.
         let mut gap = [0.0_f64; 2];
+        // The loop starts after the first pole; at a second one the chained fit undoes the jump (#3602).
+        let mut pole_joints = 0;
         for (i, a) in out.iter().enumerate() {
             let b = &out[(i + 1) % out.len()];
             // At a pole the two ends differ along the row: `insert_pole_trims` joins them.
             if a.vertices[1] == b.vertices[0] && rows.at(a.points[1], tol).is_some() {
+                pole_joints += 1;
+                if pole_joints > 1 {
+                    return Err(refused());
+                }
                 continue;
             }
             let end = uv_at(&a.pc, a.pc.domain().1)?;

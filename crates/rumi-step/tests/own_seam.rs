@@ -184,3 +184,79 @@ fn a_dome_whose_seam_misses_its_pole_sideways_reads() {
 fn a_dome_whose_seam_stops_short_of_its_pole_reads() {
     dome_with_a_missed_pole_reads(|gap| format!("({gap},-1.049831847863E-31,5.)"));
 }
+
+/// `step` with the whole line `#<id> = ...` replaced by `#<id> = <entity>;`.
+fn with_line(step: &str, id: u64, entity: &str) -> String {
+    let head = format!("#{id} = ");
+    assert!(step.lines().any(|l| l.starts_with(&head)), "no line {head}");
+    step.lines()
+        .map(|l| {
+            if l.starts_with(&head) {
+                format!("{head}{entity};\n")
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect()
+}
+
+/// Given a STEP text; when it is read; then it is `Unsupported` naming the surface #34.
+fn surface_is_refused(name: &str, step: &str) {
+    let got = rumi_step::read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks).map(|_| ());
+    assert!(
+        matches!(got, Err(Error::Unsupported { id: 34, .. })),
+        "{name}: want the surface #34 refused, got {got:?}"
+    );
+}
+
+// oracle: property a solid face's loops enclose a positive (u, v) area, so a read that can't give one is an error
+// (#3602): a scaled ball's side has a pole at each end, and its seam used both ways then lands on one side.
+#[test]
+fn an_ellipsoid_whose_loop_is_its_seam_both_ways_is_refused() {
+    // The holed ellipsoid cut down to the whole one: one face, its loop the seam forward and back.
+    let step = with_line(&fixture("ellipsoid_hole"), 16, "CLOSED_SHELL('',(#17))");
+    let step = with_line(&step, 23, "CARTESIAN_POINT('',(0.,0.,-5.))");
+    for order in ["(#20,#87)", "(#87,#20)"] {
+        let step = with_line(&step, 19, &format!("EDGE_LOOP('',{order})"));
+        surface_is_refused(order, &step);
+    }
+}
+
+// oracle: property as above.
+#[test]
+fn an_ellipsoid_with_a_hole_and_a_wide_seam_gap_is_refused() {
+    let step = fixture("ellipsoid_hole");
+    for y in [2.0, 3.0, -2.0, -3.0] {
+        let point = format!("CARTESIAN_POINT('',(10.,{y:.1},-1.224646799147E-15))");
+        surface_is_refused(&format!("y = {y}"), &with_line(&step, 30, &point));
+    }
+}
+
+// oracle: property as above; closed-form the gap, the distance from the vertex (10, 0, 0) to the seam line from
+// (10, 2.5, 0) to (10, 0, 10), `2.5 * 10 / sqrt(10^2 + 2.5^2)` = 2.4254 mm, over the hole's diameter of 2 mm.
+#[test]
+fn a_loft_with_a_seam_gap_wider_than_its_hole_reads_with_a_positive_area() {
+    let step = fixture("loft_hole");
+    for y in [2.5, -2.5] {
+        // The seam curve's end at z = 0; #242 has the same coordinates and stays.
+        let point = format!("CARTESIAN_POINT('',(10.,{y:.1},0.))");
+        let step = with_line(&step, 28, &point);
+        let model = rumi_step::read(step.as_bytes(), IMPORT_BOOLEAN, BrepChecks)
+            .expect("the edited loft reads");
+        let [s] = model.solids.as_slice() else {
+            panic!("{} solids", model.solids.len());
+        };
+        let report = s.brep.validate();
+        assert!(report.is_pass(), "y = {y}: {report}");
+        let solid = s.brep.solid_ids().next().expect("a solid");
+        // `mass::properties` refuses a loop area that is not positive.
+        mass::properties(&s.brep, solid).expect("mass");
+        assert!(
+            s.widened
+                .iter()
+                .any(|w| w.entity == "edge" && w.to.length().value() > 2.0),
+            "y = {y}: widened {:?}",
+            s.widened
+        );
+    }
+}
