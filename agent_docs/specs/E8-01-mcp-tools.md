@@ -69,7 +69,7 @@
   Amended by CR [#3630] (row `settings`; the user approved the sentences on 2026-12-31): `max_find_steps_per_tet`, `max_place_steps_per_tet` and
   `max_put_backs` of `mesh`, each optional. No new error kind, and a request with none keeps its run id.
   Amended by CR [#3662] (ADR-0108; the user approved the sentence on 2026-12-31): which modes `modal` takes by their own scale (`mode_residual`). No new error kind, and no run id changes.
-  Amended by CR [#3689] (row `settings`; DRAFT, waits for the user): `max_stalled_rounds` of `mesh`, optional. No new error kind, and a request without it keeps its run id.
+  Amended by CR [#3689] (row `settings`; the user approved the sentences on 2027-01-01): `max_stalled_rounds` of `mesh`, optional. No new error kind, and a request without it keeps its run id.
 - Source: Model Context Protocol, tools over stdio (`rmcp` 3.5.1, JSON Schema 2020-12 input schemas via `rmcp::schemars`); ADR-0008, ADR-0009, ADR-0010; plan `agent_docs/plans/572-agents.md`
 - Crate: `rumi-mcp` (tool table, request types, servers), `rumi-cli` (binary `rumi`), `rumi-jobs` (job table). Public entry points: `rumi_mcp::tools()` (the table), `rumi_mcp::call(tool, request_json, runs_root) -> Result<ToolOutput, ToolError>`, `rumi_mcp::one_call()` (Processor time), `rumi_jobs::JobTable::{submit, status, result, cancel, at_most, waiting}`
 

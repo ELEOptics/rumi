@@ -15,7 +15,7 @@
   "Approve, cap 8", 2026-12-18, relayed by the director)
 - Amended 2026-12-23: a split round of step 1 splits the subsegments that pin a remaining face, and the encroached ones only
   when none does (CR [#3419], decided by the director under the user's delegation of 2026-12-23; ADR-0091)
-- Amended: CR [#3689] (DRAFT, waits for the user): in the in-house mesher, step 1's split rounds end after a number of them in a row that do not help,
+- Amended: CR [#3689] (the user approved the sentences on 2027-01-01): in the in-house mesher, step 1's split rounds end after a number of them in a row that do not help,
   which the caller can set
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998): the encroachment rules, the subsegment midpoint and concentric shells, the subfacet split, the
