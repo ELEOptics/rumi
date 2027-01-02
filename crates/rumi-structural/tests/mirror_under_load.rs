@@ -168,8 +168,8 @@ fn plate_sag_mm(r_mm: f64) -> f64 {
 }
 
 /// The mesh sizes of the edge case, in mm: the stated mesh (5 mm, two Tet10 through the thickness) and the
-/// one twice as coarse, then any `RUMI_MIRROR_SIZES` adds (comma-separated, by hand: 2.5 mm takes minutes
-/// and 8 GB, so the gate does not run it).
+/// one twice as coarse, then any `RUMI_MIRROR_SIZES` adds (comma-separated, by hand: with 2.5 mm the file's
+/// two tests take about 8 minutes and 1.4 GB on a 16 GB Mac, so the gate does not run it).
 fn edge_sizes() -> Vec<f64> {
     let mut sizes = vec![10.0, 5.0];
     if let Ok(more) = std::env::var("RUMI_MIRROR_SIZES") {

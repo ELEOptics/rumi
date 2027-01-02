@@ -218,9 +218,10 @@ z = 0 under a lateral body force, its mean tip u_x against Timoshenko's wL⁴/(8
 (O2: the Tet10 bar held at both ends and heated, every node's u and every tet's σ against the uniaxially constrained
 closed form). Roadmap row `mirror-under-load` (R12) adds `tests/mirror_under_load.rs`: the flat mirror of
 `fixtures/mirror/` (Tet10) held on its rim under its own weight, `opt:0`'s u_z against the simply supported plate
-with the shear term within `MIRROR_SAG_REL` at 10 mm and 5 mm (`RUMI_MIRROR_SIZES=2.5` adds a size by hand: minutes
-and 8 GB), and free under a 1 K front-to-back gradient, the spherical bow of curvature α ΔT / h within
-`MIRROR_BOW_REL` with no stress; about 30 s. Roadmap row `export-fields` (R13) adds `tests/export_fields.rs`: the
+with the shear term within `MIRROR_SAG_REL` at 10 mm and 5 mm (`RUMI_MIRROR_SIZES=2.5` adds a size by hand: the file's
+two tests then take about 8 minutes and 1.4 GB on a 16 GB Mac), and free under a 1 K front-to-back gradient, the
+spherical bow of curvature α ΔT / h within `MIRROR_BOW_REL` with no stress; about 30 s. Roadmap row `export-fields`
+(R13) adds `tests/export_fields.rs`: the
 constrained bar's stress E α ΔT read back from `export.json` on every face and at every node of the region, its
 peak tensile stress zero, its end rollers' reactions ±E α ΔT A, both readers on the file, and the default detail the run and file of `run_static` with the default options
 gives. Roadmap row `loads-by-face` (R14) adds `tests/window_pressure.rs`: the same blank at 5 mm, held on its rim,

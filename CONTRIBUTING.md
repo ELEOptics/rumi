@@ -116,7 +116,7 @@ changing them starts with an issue: that file, the public types of `rumi-core` a
    ```
 
 3. Before you send it, run every check. Some tests solve large meshes, so this takes a while, and one of them needs
-   about 6.5 GB of memory:
+   about 8 GB of memory:
 
    ```bash
    scripts/check.sh
