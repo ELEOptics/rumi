@@ -1,5 +1,5 @@
 diff --git a/crates/rumi-mesh-inhouse/src/lib.rs b/crates/rumi-mesh-inhouse/src/lib.rs
-index 2666a107..182d8ac2 100644
+index 2666a107..009d9931 100644
 --- a/crates/rumi-mesh-inhouse/src/lib.rs
 +++ b/crates/rumi-mesh-inhouse/src/lib.rs
 @@ -1103,6 +1103,113 @@ fn surface_or_legal_swap(
@@ -253,7 +253,55 @@ index 2666a107..182d8ac2 100644
              return None;
          }
          out.get_mut(tags[g])?.push(t);
-@@ -2312,7 +2450,33 @@ fn split_to_recover(
+@@ -1903,7 +2041,11 @@ fn check_boundary_within(
+         }
+         let patches = flat_patches(want, &mesh.nodes);
+         let all: Vec<&Vec<usize>> = patches.iter().collect();
+-        let flat: Vec<&Vec<usize>> = patches.iter().filter(|p| p.len() > 1).collect();
++        // TRIAL (#3714, not a fix): with PROBE_TRIAL, a one-triangle patch holding reported points is compared with
++        // `tiles_patch` too (#3248's proposal), and left to the undo when it does not tile.
++        let trial = std::env::var_os("PROBE_TRIAL").is_some();
++        let mut tiled: BTreeSet<usize> = BTreeSet::new();
++        let flat: Vec<&Vec<usize>> = patches.iter().filter(|p| p.len() > 1 || trial).collect();
+         // Each patch's place among the flat ones, `None` for a patch of one triangle.
+         let mut place = Vec::with_capacity(patches.len());
+         let mut flats = 0;
+@@ -1915,7 +2057,7 @@ fn check_boundary_within(
+         let mut from: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+         let mut into: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
+         for (k, p) in patches.iter().enumerate() {
+-            place.push((p.len() > 1).then(|| {
++            place.push((p.len() > 1 || trial).then(|| {
+                 flats += 1;
+                 flats - 1
+             }));
+@@ -2007,7 +2149,15 @@ fn check_boundary_within(
+         }
+         for (k, p) in flat.iter().enumerate() {
+             let want_p: Vec<[usize; 3]> = p.iter().map(|&i| want[i]).collect();
+-            let Some(found) = tiles_patch(&want_p, &mine[k], &mesh.nodes, first, n) else {
++            let found = tiles_patch(&want_p, &mine[k], &mesh.nodes, first, n);
++            if p.len() == 1 && (found.is_none() || !mine[k].iter().flatten().any(|&v| v >= first)) {
++                rest.extend(mine[k].iter().copied());
++                continue;
++            }
++            if p.len() == 1 {
++                tiled.insert(p[0]);
++            }
++            let Some(found) = found else {
+                 return Err(fail(format!(
+                     "the volume mesh's triangles on a flat patch of {tag} (seed triangle {}) do not tile it",
+                     p[0]
+@@ -2062,7 +2212,7 @@ fn check_boundary_within(
+             tag,
+             patches
+                 .iter()
+-                .filter(|p| p.len() == 1)
++                .filter(|p| p.len() == 1 && !tiled.contains(&p[0]))
+                 .map(|p| want[p[0]])
+                 .collect(),
+         );
+@@ -2312,7 +2462,33 @@ fn split_to_recover(
              }
              None => Vec::new(),
          };
@@ -287,7 +335,7 @@ index 2666a107..182d8ac2 100644
              #[cfg(test)]
              REFINEMENTS.with(|n| n.set(n.get() + 1));
              let growth = truth.map_or(GRADE_SLOPE, |t| t.growth);
-@@ -6648,3 +6812,167 @@ fn a_failed_run_is_run_again_only_where_the_cap_changed_a_surface() {
+@@ -6648,3 +6824,242 @@ fn a_failed_run_is_run_again_only_where_the_cap_changed_a_surface() {
          );
      }
  }
@@ -455,3 +503,102 @@ index 2666a107..182d8ac2 100644
 +        }
 +    }
 +}
++
++/// Scratch (#3714): the refusal from twelve nodes of NIST ctc_02 ap203's surface at 40.8 mm, six surface nodes and
++/// six points `recover` added, cut down from the dump. Two of recover's thin quads are on their other diagonal, one
++/// in each of two surface triangles of `brep:368` that share the edge 1-3.
++#[cfg(test)]
++mod probe_two_quads {
++    use super::*;
++
++    #[test]
++    #[ignore = "#3714: scratch"]
++    fn probe_two_quads_on_the_other_diagonal() {
++        let at = |x: f64, y: f64, z: f64| point_of([x, y, z]);
++        let nodes = vec![
++            at(244.1519052166051, 71.3301666957412, -167.46752343980654), // 0
++            at(244.1307549706447, 71.19599224449951, -168.07318724012484), // 1
++            at(244.14089788818777, 71.33852427736186, -167.79168972113638), // 2
++            at(244.14626813670336, 71.32068668240689, -167.62995416954195), // 3
++            at(244.143611246698, 71.33642028860311, -167.71007129367368), // 4
++            at(244.14776043182485, 71.20153866997458, -167.58621454656276), // 5
++            at(244.14091512523387, 71.30697077598347, -167.78622123733817), // 6, on 1-4
++            at(244.14088517112972, 71.27741854075617, -167.78375310078624), // 7, on 1-3
++            at(244.14092588145252, 71.26051519987438, -167.78193046211337), // 8, on 1-0
++            at(244.1379278343866, 71.24149597330756, -167.8677832972468), // 9, on 1-0
++            at(244.13780630049595, 71.2526706561776, -167.87172078447986), // 10, on 1-3
++            at(244.1375707314353, 71.27044023806542, -167.88068115049268), // 11, on 1-4
++        ];
++        let tags = |a: Vec<[usize; 3]>, b: Vec<[usize; 3]>| BTreeMap::from([("brep:23".to_string(), a), ("brep:368".to_string(), b)]);
++        let surface = SurfaceMesh {
++            nodes: nodes[..6].to_vec(),
++            boundary: tags(vec![[5, 1, 0]], vec![[3, 0, 1], [3, 1, 4], [2, 4, 1]]),
++            ..SurfaceMesh::default()
++        };
++        // The edge splits as `recover` makes them, then `reported`: its quads 6-7-10-11 and 7-8-9-10 on the other
++        // diagonal (7-11 for 6-10, 8-10 for 7-9).
++        let splits = vec![[10, 9, 1], [7, 9, 10], [7, 8, 9], [7, 0, 8], [3, 0, 7], [10, 1, 11], [10, 11, 6], [7, 10, 6], [3, 7, 6], [3, 6, 4], [2, 11, 1], [2, 6, 11], [2, 4, 6]];
++        let reported = vec![[10, 9, 1], [8, 9, 10], [7, 8, 10], [7, 0, 8], [3, 0, 7], [10, 1, 11], [7, 10, 11], [6, 7, 11], [3, 7, 6], [3, 6, 4], [2, 11, 1], [2, 6, 11], [2, 4, 6]];
++        let check = |b: &[[usize; 3]]| {
++            let mesh = VolumeMesh {
++                nodes: nodes.clone(),
++                boundary: tags(vec![[5, 1, 9], [5, 9, 8], [5, 8, 0]], b.to_vec()),
++                ..VolumeMesh::default()
++            };
++            check_boundary(&surface, &nodes, &mesh).map_err(|e| e.to_string())
++        };
++        eprintln!("PROBE two quads: splits {:?}, reported {:?}", check(&splits), check(&reported));
++        check(&splits).expect("the splits pass");
++        check(&reported).expect("the other diagonals are the same surface");
++    }
++
++    /// #3248's second example as the issue writes it: the unit corner's brep:0 split on two edges, reported by the
++    /// other diagonal.
++    #[test]
++    #[ignore = "#3714: scratch"]
++    fn probe_3248_second_example() {
++        let p = |x: f64, y: f64, z: f64| point_of([x, y, z]);
++        let nodes = vec![p(0., 0., 0.), p(1., 0., 0.), p(0., 1., 0.), p(0., 0., 1.), p(0.25, 0., 0.), p(0., 0.5, 0.)];
++        let tags = |t: [Vec<[usize; 3]>; 4]| t.into_iter().enumerate().map(|(k, v)| (format!("brep:{k}"), v)).collect::<BTreeMap<_, _>>();
++        let surface = SurfaceMesh {
++            nodes: nodes[..4].to_vec(),
++            boundary: tags([vec![[0, 2, 1]], vec![[0, 1, 3]], vec![[0, 3, 2]], vec![[1, 2, 3]]]),
++            ..SurfaceMesh::default()
++        };
++        let mesh = VolumeMesh {
++            nodes: nodes.clone(),
++            boundary: tags([
++                vec![[0, 5, 4], [1, 4, 5], [5, 2, 1]],
++                vec![[0, 4, 3], [4, 1, 3]],
++                vec![[0, 3, 5], [5, 3, 2]],
++                vec![[1, 2, 3]],
++            ]),
++            ..VolumeMesh::default()
++        };
++        check_boundary(&surface, &nodes, &mesh).expect("passes on main");
++    }
++}
+diff --git a/crates/rumi-mesh-tet/src/recover.rs b/crates/rumi-mesh-tet/src/recover.rs
+index 890e8647..06583b10 100644
+--- a/crates/rumi-mesh-tet/src/recover.rs
++++ b/crates/rumi-mesh-tet/src/recover.rs
+@@ -372,6 +372,19 @@ fn patch_pass_within(
+         }
+         // Step 6.3: a patch the store represents by other triangles than the input's is reported by those.
+         let now = represent_near(tri, patch, stars.get_or_insert_with(|| Stars::of(tri)));
++        if std::env::var_os("PROBE_DIR").is_some() && now != patch.triangles {
++            let sorted = |ts: &[[usize; 3]]| -> BTreeSet<[usize; 3]> { ts.iter().map(|&t| sorted3(t)).collect() };
++            if sorted(&now) != sorted(&patch.triangles) {
++                eprintln!(
++                    "PROBE step 6.3: {} patch of plane {:?}, store changed by this patch's 6.2: {changed}, sheet {}: {:?} -> {:?}",
++                    patch.tag,
++                    patch.plane,
++                    is_sheet(patch, &now),
++                    patch.triangles,
++                    now
++                );
++            }
++        }
+         if now != patch.triangles && is_sheet(patch, &now) {
+             let tris = work.boundary.get_mut(&patch.tag).expect("a patch's tag");
+             tris.retain(|t| !patch.triangles.contains(t));

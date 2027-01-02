@@ -1,21 +1,94 @@
-# Record: NIST ctc_02 ap203 at size 0.035 and the last check (#3713, #3694)
+# Record: NIST ctc_02 ap203 at size 0.035 and the last check (#3713, #3714, #3694)
+
+![Two thin quads, before and after recovery's diagonals](point.png)
 
 ## Finding
 
+- **Mesh or check: the check is wrong.** Recovery's boundary is the same surface as the split surface, over the whole
+  part (table under "The whole differing set"). The check's refusal is false.
+- **What trips it:** two thin quads of `brep:368`, B and C, in two neighbouring surface triangles, each reported with
+  the other diagonal. At the refused point one diagonal goes and one is added, so its triangle count does not change,
+  the check looks for no wall swap there, and the undo fails. Either change alone passes.
+- **Which issue:** #3303's second case (two changed diagonals that leave a point's count unchanged), here made by
+  recovery and not by wall swaps, in the setting of #3248's second item (one-triangle patches split on two edges).
+  #3248's own example for that item passes today (`probe_3248_second_example`).
 - **Step:** surface recovery (`recover_split`). The check already refuses `Recovered::patches`. It gives the same
   refusal after the wall swaps, which change three other quads (`brep:9`, `brep:16`, `brep:368`, none at these points).
-- **What differs:** inside three triangles of `brep:368`, each a flat patch of its own with points added on two of
-  its edges, recovery reports another diagonal than the one the edge splits leave. Putting quad B's or quad C's
-  diagonal back on the saved boundary makes the check pass.
-- **Mesh or check:** on these three quads the two diagonals tile the same quad (same signed areas below), so the
-  refusal is false as far as they show. Naming it for the fix row is #3714's.
-- **Which issue:** the shape of #3248's second case (a one-triangle patch on an exact plane, split on two edges). No
-  wall swap of the restoring step is involved, so not #3303's cause, though the check ends up where #3303's second
-  case does (four triangles at the point, the wrong ones).
-- The refused point is 0.41 mm from (244.15, 71.33, -167.47) mm. Node 406, a corner of the third triangle, is one of
-  the two surface nodes 0.000086 mm apart there (#3693). Whether they matter to the cause: not measured.
-- Which part of recovery makes the other diagonal: not measured. Reading the code, step 6.3 (a patch the store covers
-  by another triangulation of its polygon is reported by that one) is the candidate.
+- **Inside recovery:** step 6.3 reports the triangulation the store already holds; the patch's own step 6.2 did not
+  change it. Which earlier operation (point insertion, segment recovery, step 5's flips, another patch's 6.2) made that
+  diagonal: not measured.
+- The refused point is 0.41 mm from (244.15, 71.33, -167.47) mm. Node 406, a corner of C's triangle, is one of the two
+  surface nodes 0.000086 mm apart there (#3693). Whether they matter to the cause: not measured.
+
+## The smallest input (#3714)
+
+Test `probe_two_quads_on_the_other_diagonal` in `probe.patch`: twelve nodes with the dump's coordinates (six surface
+nodes, six added points), four surface triangles (three of `brep:368`, one of `brep:23`), thirteen reported triangles.
+Only two diagonals differ from the edge splits' (node numbers of the test): 7-11 for 6-10 (B) and 8-10 for 7-9 (C).
+
+| Boundary given to `check_boundary` | Answer |
+| -- | -- |
+| The edge splits' | passes |
+| With B's and C's other diagonals | `boundary: the volume mesh's boundary triangles are not the surface mesh's split at recover's points` |
+| The same, with the trial below | passes |
+
+- With B's diagonal alone, or C's alone, it passes (`probe_real_coordinates` in the exploration file).
+- Nodes: 0 (244.1519052166051, 71.3301666957412, -167.46752343980654), 1 (244.1307549706447, 71.19599224449951,
+  -168.07318724012484), 2 (244.14089788818777, 71.33852427736186, -167.79168972113638), 3 (244.14626813670336,
+  71.32068668240689, -167.62995416954195), 4 (244.143611246698, 71.33642028860311, -167.71007129367368),
+  5 (244.14776043182485, 71.20153866997458, -167.58621454656276); added: 6 to 11, in the test.
+- It reproduces at the check only, **not through `recover`**. A search of random small solids (icosahedra, octahedra,
+  twisted prisms; 62,783, 15,118 and 93 of them needed added points) gave no refusal. A cut-out of the part is not a
+  closed solid, so `recover` cannot run on it.
+- Rounding it to tidy numbers was tried and dropped: rounded versions that fail did so only by an exact-arithmetic
+  accident (moving one coordinate by 1.5e-15 changed the answer), so the test keeps the dump's numbers.
+
+## The whole differing set
+
+The dump's surface with all 55 added points split into their edges, against `Recovered::patches` over the whole part
+(`scripts/replay_all.py`). A group is a set of triangles that replaces another set.
+
+| | Dump | Part's saved boundary |
+| -- | -- | -- |
+| Groups that differ | 465 | 446 |
+| With the same nodes, the same directed outline and the same winding on both sides | 465 | 446 |
+| Largest distance of a group's node from the plane of its surface triangle (mm) | 2.18e-14 | 2.18e-14 |
+| Flat faces of two surface triangles, no added point (the check's flat rule passes them) | 450 | 430 |
+| Groups with an added point | 15 | 16 |
+
+So no group moves the surface. The check passes all the others: putting back B or C alone makes it pass the whole
+boundary.
+
+## A trial of #3248's proposed fix
+
+**A trial in the scratch patch, not a fix** (`PROBE_TRIAL=1`; without it the check is unchanged): a patch of one
+triangle that holds added points is first compared as a whole (`tiles_patch`, the flat faces' rule), and left to the
+undo of the splits when it does not tile.
+
+| Input | Today | Trial |
+| -- | -- | -- |
+| The dump's and the part's saved boundaries, after recovery and after the wall swaps | refused | pass |
+| The twelve-node input | refused | passes |
+| `cargo test --release -p rumi-mesh-inhouse --lib` with the trial | | 122 pass, 0 fail |
+
+So #3248's proposal covers this case, although some changed quads touch points on edges that two such patches share:
+the chains of the two patches handle those. Not measured: the crate's integration tests, a whole run of the part, and
+any input the trial should refuse and does not.
+
+## Proposed fix row
+
+- **Name:** the boundary check accepts any triangulation of a split surface triangle (#3694).
+- **Scope:** in `check_boundary_within`, compare a one-triangle patch that holds added points with `tiles_patch` first,
+  and undo the splits only when it does not tile (wall swaps across two patches stay on the undo). Faces the overlay
+  bonded stay strict.
+- **Core:** spec E4-09 says "A patch of one triangle (a curved face's) keeps the undo above", so the row carries a CR.
+- **Files:** `crates/rumi-mesh-inhouse/src/lib.rs`, `agent_docs/specs/E4-09-frozen-volume-mesher.md`, and a repro in
+  `fixtures/repro/` with its line in `tests/repro.rs`.
+- **Smallest failing test:** the twelve-node input above, expected to pass; with it, a point moved off its edge and a
+  flipped triangle, both still refused.
+- **Done when:** the part at 0.035 meshes or fails for another reason.
+- **Order:** after #3571 (row AY), which edits the same `lib.rs`.
+- **Left open:** #3303's own case, two wall swaps across different surface triangles.
 
 ## Runs
 
@@ -74,6 +147,8 @@ edge 28444 - 236776.) All four triangles are `brep:368`:
 
 ## The three quads
 
+The three near the refused point (#3713). A does not contribute to the refusal: the twelve-node input leaves it out.
+
 All 49 added points within 2 mm of point 235769 lie on an edge of the triangles as split so far (distance at most
 1.5e-14 mm), none inside a face. Replaying those edge splits on the surface gives the "splits" column. All four nodes of
 each quad lie within 2.2e-14 mm of the surface triangle's plane, and each triangle's neighbours are 0.08 to 1.01
@@ -101,3 +176,19 @@ In the part's run: 28688 is 28444; A's 235772, 174854, 235738, 235771 are 236793
 | Put back | none | A | B | C | AB | AC | BC | ABC |
 | -- | -- | -- | -- | -- | -- | -- | -- | -- |
 | Check | refuses | refuses | passes | passes | passes | passes | passes | passes |
+
+## Commands for #3714
+
+In the clone, with the patch applied as above:
+
+```sh
+nice cargo test --release -p rumi-mesh-inhouse --lib probe_two_quads_on -- --ignored --nocapture      # fails today
+PROBE_TRIAL=1 nice cargo test --release -p rumi-mesh-inhouse --lib probe_two_quads_on -- --ignored    # passes
+nice cargo test --release -p rumi-mesh-inhouse --lib probe_3248 -- --ignored                      # passes today
+PROBE_DIR=$OUT/dump PROBE_TRIAL=1 cargo test --release -p rumi-mesh-inhouse --lib probe_saved -- --ignored --nocapture
+```
+
+The patch also prints every patch that step 6.3 re-triangulates (`PROBE step 6.3`, with `PROBE_DIR` set). Kept in
+`~/.cache/rumi-3714/` on MacMini1: `dump/` (that run), `scripts/` (`replay_all.py`, `whole.py`, `subset.py`,
+`picture.py`), the replay logs, and `lib-exploration.rs` (the search and cut-down tests, not in the patch).
+`point.png`: `uv run --with matplotlib python3 scripts/picture.py scripts/replay_all.py dump point.png`.
