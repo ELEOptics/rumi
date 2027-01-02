@@ -137,8 +137,10 @@ The solvers take plain numbers, so you can use any material whose properties you
 
 ## Size, speed and platforms
 
-The solver factorizes the whole system in memory, which is robust but grows quickly. Measured on an Apple M2 Max with
-64 GB, for quadratic elements:
+Temperature and vibration solves factorize the whole system in memory, which is robust but grows quickly. So do static
+and thermal-stress solves up to 300,000 free unknowns (three for each node, less those held). Above that, they run by
+conjugate gradients, which need much less memory and time, and factorize only if those do not converge. Measured on an
+Apple M2 Max with 64 GB, for quadratic elements, by factorizing:
 
 | Mesh | Processor time, from dimensions to displacement | Peak memory |
 | -- | -- | -- |
@@ -146,9 +148,15 @@ The solver factorizes the whole system in memory, which is robust but grows quic
 | 23,000 tetrahedra (the lens barrel) | 16 seconds | 1.8 GB |
 | 49,000 tetrahedra (the lens barrel with 1.5 mm elements) | 51 seconds | 4.5 GB |
 
-A mesh of 108,000 needed about 10 GB.
+A mesh of 108,000 needed about 10 GB when static solves of every size were factorized.
 
-There is no iterative solver, no use of a graphics card and no parallel solve yet.
+For large static solves, on a 16 GB Apple silicon Mac: the Cooke triplet with its lenses joined to the barrel (about
+340,000 nodes) took 5 minutes of clock time, and the same assembly meshed in tetrahedra only (about 354,000 nodes) took
+9 minutes, with other work on the Mac (load average rising from 4 to 18). A test that runs these and the coarser runs
+took 17 minutes and at most 4.8 GB. With the direct solve, before the iterative one, the two large runs took about 27
+and 37 minutes, and the test 10.7 GB.
+
+rumi does not use a graphics card and has no parallel solve yet.
 
 rumi is developed on macOS with Apple silicon, and GitHub runs every test on Linux (Ubuntu 24.04, x86-64) for each pull
 request. The two can give slightly different meshes of the same part, so their results differ a little too. Windows has

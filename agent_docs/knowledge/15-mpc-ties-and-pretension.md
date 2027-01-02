@@ -285,11 +285,18 @@ The bounds are `XCHECK_T` 1e-3 K and `XCHECK_U_REL` 1e-5.
 | A1 `the_joined_cooke_passes_the_checkers_and_reproduces` | 12 s |
 | A2 `thermal_is_within_r9s_band_of_the_all_tet_run` | 46 s |
 | A3 `thermal_matches_calculix_on_the_same_mesh` | 9 s |
-| A4 `structure_is_within_r9s_band_of_the_all_tet_run` | 3955 s (66 min) |
+| A4 `structure_is_within_r9s_band_of_the_all_tet_run`, direct solve (before [#3688]) | 3955 s (66 min) |
+| A4, iterative above `ITERATIVE_ABOVE` ([#3688]) | 1006 s (16.8 min) |
 | A5 `structure_matches_calculix_on_the_same_mesh` | 82 s |
 
-A4 is almost all its two structural runs at `H/2`, about 27 min joined (339,669 nodes) and 37 min all-tet (354,229
-nodes) by the run folders' file times; the test's peak resident set was 10.7 GB. Not profiled.
+With the direct solve (before [#3688]), A4 was almost all its two structural runs at `H/2`, about 27 min joined (339,669
+nodes) and 37 min all-tet (354,229 nodes) by the run folders' file times; the test's peak resident set was 10.7 GB.
+Not profiled.
+
+Since [#3688] both runs are above `ITERATIVE_ABOVE` free unknowns, so they run by conjugate gradients
+(`10-solver-options.md`). Measured at eb993a6e on a 16 GB Mac, A4 alone: 1006 s of clock time, 713 s of CPU time, peak
+resident set 4.8 GB, the load average rising from 4 to 18 during the run. By the run folders' file times, 5.0 min for the
+joined run at `H/2` and 9.1 min for the all-tet one. The whole test file took 1401 s in the full gate.
 
 **Gmsh's rules for quad rims** (plan [#3571]'s Ground truth, CR [#3613], `crates/rumi-mesh-gmsh/src/rims.py`; the
 protocol is `agent_docs/oracles/gmsh.md`, Quad rims):
@@ -349,3 +356,4 @@ within `MPC_ROUND_OFF_REL * F` (1e-9 N). Command, with the Gmsh and CalculiX too
 [#3571]: https://github.com/ELEOptics/rumi/issues/3571
 [#3592]: https://github.com/ELEOptics/rumi/issues/3592
 [#3613]: https://github.com/ELEOptics/rumi/issues/3613
+[#3688]: https://github.com/ELEOptics/rumi/issues/3688
