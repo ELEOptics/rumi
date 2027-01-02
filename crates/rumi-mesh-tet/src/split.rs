@@ -51,21 +51,62 @@ pub fn recover_split(
     protected: &[&str],
     max_rounds: usize,
 ) -> Result<Recovered, TetError> {
-    recover_split_within(surface, protected, max_rounds, SearchLimits::default())
+    rounds(
+        surface,
+        protected,
+        Stop::After(max_rounds),
+        SearchLimits::default(),
+    )
 }
 
-/// [`recover_split`] with the caller's limits on its searches: `Circling` past [`SearchLimits::find_steps_per_tet`]. With the default
-/// limits it is that call.
+/// [`recover_split`] for the in-house mesher, with the caller's limits on its searches (`Circling` past
+/// [`SearchLimits::find_steps_per_tet`]), and with a limit on the rounds that do not help in place of one on all rounds: it
+/// gives up after `max_rounds` rounds in a row that leave no fewer faces than the fewest left so far, as `SplitsStalled` (spec
+/// E4-08 step 1, CR #3689). The number of faces is whole and falls in between, so the rounds end.
 pub fn recover_split_within(
     surface: &SurfaceMesh,
     protected: &[&str],
-    max_rounds: usize,
+    max_rounds: u32,
+    limits: SearchLimits,
+) -> Result<Recovered, TetError> {
+    rounds(surface, protected, Stop::WithoutGain(max_rounds), limits)
+}
+
+/// When the split rounds give up.
+#[derive(Clone, Copy)]
+enum Stop {
+    /// After this many rounds.
+    After(usize),
+    /// After this many rounds in a row that leave no fewer faces than the fewest left so far.
+    WithoutGain(u32),
+}
+
+impl Stop {
+    /// Whether the rounds give up, from the faces left by the recovery before the first round and by each round so far.
+    fn reached(self, left: &[usize]) -> bool {
+        match self {
+            Stop::After(most) => left.len() > most,
+            Stop::WithoutGain(most) => {
+                let fewest = left.iter().min();
+                let since = left.iter().position(|f| Some(f) == fewest);
+                since.is_some_and(|i| left.len() - 1 - i >= most as usize)
+            }
+        }
+    }
+}
+
+/// The split rounds of [`recover_split`] and [`recover_split_within`], until `stop`.
+fn rounds(
+    surface: &SurfaceMesh,
+    protected: &[&str],
+    stop: Stop,
     limits: SearchLimits,
 ) -> Result<Recovered, TetError> {
     let mut work = surface.clone();
     // The points of `work` past the input's nodes, in node order.
     let mut added: Vec<Steiner> = Vec::new();
-    let mut round = 0;
+    // The faces left by the first recovery and by each round.
+    let mut left = Vec::new();
     // Step 6.0's patches, carried from round to round as within one (ADR-0056).
     let mut carried: Option<Patches> = None;
     let mut facet_rounds = 0;
@@ -73,17 +114,25 @@ pub fn recover_split_within(
         // The patches this recovery starts from, kept for a facet round (E4-07 step 6.2 (5)); with none carried they are
         // computed from `work` again, as recovery computes them.
         let kept = carried.clone();
+        let mut refused = None;
         let mut r = match recover_carried_within(
             &work,
             protected,
             carried.take(),
             limits.find_steps_per_tet,
+            &mut refused,
         ) {
             Err(TetError::UnrecoverableFacet { nodes, tag })
                 if facet_rounds < FACET_SPLIT_ROUNDS =>
             {
                 let start = kept.unwrap_or_else(|| patches(&work));
-                match facet_split(&mut work, start, &nodes, &tag, &mut added) {
+                let split = match holding(&work, &start, &nodes, &tag)
+                    .or_else(|| of_plane(&start, refused?, &tag))
+                {
+                    Some(pi) => split_patch(&mut work, start, pi, &mut added),
+                    None => None,
+                };
+                match split {
                     Some(p) => {
                         carried = Some(p);
                         facet_rounds += 1;
@@ -96,7 +145,9 @@ pub fn recover_split_within(
         };
         added.extend(r.steiner.iter().cloned());
         let (faces, segs) = stuck(&r);
-        let next = if faces == 0 || round == max_rounds {
+        left.push(faces);
+        let stopped = stop.reached(&left);
+        let next = if faces == 0 || stopped {
             None
         } else {
             split(&r, surface, &segs, &mut added)
@@ -105,12 +156,16 @@ pub fn recover_split_within(
             Some((w, p)) => {
                 work = w;
                 carried = Some(p);
-                round += 1;
             }
-            None if faces > 0 && round > 0 => {
-                return Err(TetError::NotDelaunayAfterSplits {
-                    faces,
-                    rounds: round,
+            None if faces > 0 && left.len() > 1 => {
+                let rounds = left.len() - 1;
+                return Err(match stop {
+                    Stop::WithoutGain(limit) if stopped => TetError::SplitsStalled {
+                        faces,
+                        rounds,
+                        limit,
+                    },
+                    _ => TetError::NotDelaunayAfterSplits { faces, rounds },
                 });
             }
             None => {
@@ -144,39 +199,51 @@ fn encroached_outline(nodes: &[Point3], outline: &[[usize; 2]]) -> Vec<[usize; 2
         .collect()
 }
 
-/// A facet round on `work` (E4-07 step 6.2 (5)). The refused patch is the patch of `start` with tag `tag` holding a
-/// triangle that holds every node of `nodes` that `work` has: recovery reports the least triangle of its own split
+/// The refused patch by the nodes of its reported triangle: the patch of `start` with tag `tag` holding a
+/// triangle that holds every node of `nodes` that `work` has. Recovery reports the least triangle of its own split
 /// patch, which can hold a point it added, and each piece of a split triangle keeps a subset of its parent's nodes
-/// (CR #3380, the user's "Split the facet fix out", 2026-12-20). Each outline subsegment of that patch that a
-/// node encroaches is split at 6.1's point. With none, each triangle of the patch whose diametral sphere a node
-/// encroaches is split at its circumcentre inside the patch ([`insert_in_patch`]), or, where that point encroaches an
-/// outline subsegment, the subsegment is split instead (Shewchuk 1998, type-1 rule; the user's "(A) Split inside the
-/// facet"). `work` and `start` are split with each point and the points appended to `added`. `None` when no patch or
-/// more than one holds the nodes, or no point goes in.
-fn facet_split(
-    work: &mut SurfaceMesh,
-    mut start: Patches,
-    nodes: &[usize; 3],
-    tag: &str,
-    added: &mut Vec<Steiner>,
-) -> Option<Patches> {
+/// (CR #3380, the user's "Split the facet fix out", 2026-12-20). `None` when no patch or more than one holds them.
+fn holding(work: &SurfaceMesh, start: &Patches, nodes: &[usize; 3], tag: &str) -> Option<usize> {
     let known: Vec<usize> = nodes
         .iter()
         .copied()
         .filter(|&n| n < work.nodes.len())
         .collect();
-    let holding: Vec<usize> = (0..start.patches.len())
-        .filter(|&i| {
-            let p = &start.patches[i];
-            p.tag == tag
-                && p.triangles
-                    .iter()
-                    .any(|t| known.iter().all(|n| t.contains(n)))
-        })
-        .collect();
-    let [pi] = holding[..] else {
-        return None;
+    let mut found = (0..start.patches.len()).filter(|&i| {
+        let p = &start.patches[i];
+        p.tag == tag
+            && p.triangles
+                .iter()
+                .any(|t| known.iter().all(|n| t.contains(n)))
+    });
+    let first = found.next()?;
+    found.next().is_none().then_some(first)
+}
+
+/// The patch of `start` with tag `tag` that lies in the plane of the three input nodes `plane`, which no split changes
+/// (ADR-0056): the one that carries them, or the one with that triangle. It names the refused patch where two patches of
+/// a tag share the nodes [`holding`] looks for, as the two sides of one segment do.
+fn of_plane(start: &Patches, plane: [usize; 3], tag: &str) -> Option<usize> {
+    let mut of_tag = (0..start.patches.len()).filter(|&i| start.patches[i].tag == tag);
+    let seed = |i: &usize| {
+        let p = &start.patches[*i];
+        p.plane == plane || (p.triangles.iter()).any(|t| plane.iter().all(|n| t.contains(n)))
     };
+    of_tag.find(seed)
+}
+
+/// A facet round on `work` (E4-07 step 6.2 (5)) for the refused patch `pi` of `start`. Each outline subsegment of that
+/// patch that a node encroaches is split at 6.1's point. With none, each triangle of the patch whose diametral sphere a
+/// node encroaches is split at its circumcentre inside the patch ([`insert_in_patch`]), or, where that point encroaches an
+/// outline subsegment, the subsegment is split instead (Shewchuk 1998, type-1 rule; the user's "(A) Split inside the
+/// facet"). `work` and `start` are split with each point and the points appended to `added`. `None` when no point goes
+/// in.
+fn split_patch(
+    work: &mut SurfaceMesh,
+    mut start: Patches,
+    pi: usize,
+    added: &mut Vec<Steiner>,
+) -> Option<Patches> {
     let mut any = false;
     for e in encroached_outline(&work.nodes, &start.patches[pi].outline.clone()) {
         any |= split_outline(work, &mut start, e, added);
@@ -590,6 +657,18 @@ pub(crate) fn recover_with_splits(surface: &SurfaceMesh, rounds: &[&[[u32; 2]]])
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`split_patch`] on the patch that [`holding`] finds.
+    fn facet_split(
+        work: &mut SurfaceMesh,
+        start: Patches,
+        nodes: &[usize; 3],
+        tag: &str,
+        added: &mut Vec<Steiner>,
+    ) -> Option<Patches> {
+        let pi = holding(work, &start, nodes, tag)?;
+        split_patch(work, start, pi, added)
+    }
     use rumi_core::{Length, Point3};
 
     fn p(x: f64, y: f64, z: f64) -> Point3 {
@@ -897,5 +976,51 @@ mod tests {
             facet_split(&mut two, start, &[0, 2, 4], "a", &mut Vec::new()).is_none(),
             "both patches of a hold 0 and 2"
         );
+    }
+    /// Given the tetrahedron above with two faces of one tag, which share the edge 0-2, and a refused triangle [0, 2, 4]
+    /// whose node 4 is a point the recovery added; when the patch is looked for by the plane it carries; then it is the
+    /// refused one of the two, before a split of 0-2 and after it.
+    /// oracle: spec E4-07 step 6.0 as amended by ADR-0056 (a patch's plane is its seed's three input nodes, set once)
+    #[test]
+    fn a_refused_patch_that_shares_its_known_nodes_is_found_by_its_plane() {
+        let mut two = tetrahedron(["a", "b", "a", "d"]);
+        let mut start = patches(&two);
+        for split in [false, true] {
+            if split {
+                assert!(split_outline(&mut two, &mut start, [0, 2], &mut Vec::new()));
+            }
+            assert_eq!(holding(&two, &start, &[0, 2, 9], "a"), None);
+            for pi in (0..4).filter(|&i| start.patches[i].tag == "a") {
+                let plane = start.patches[pi].plane;
+                assert_eq!(of_plane(&start, plane, "a"), Some(pi), "split {split}");
+                assert_eq!(of_plane(&start, plane, "b"), None);
+            }
+        }
+    }
+
+    /// Given the faces left round by round; when the limit is on rounds without gain; then the rounds end 6 after the
+    /// fewest, however many came before.
+    /// oracle: measurement the first four rows are NIST ctc_02 ap203's at 0.045, 0.048 and 0.06 of its diagonal, and at
+    /// 0.03 with CR #3672's rule, each up to its last round with faces (2027-01-01); then the counts of a rule that
+    /// #3223 ruled out because it diverges (2 to 253, and a made-up larger one), which ends at round 6 as before
+    #[test]
+    fn rounds_end_when_six_in_a_row_leave_no_fewer_faces() {
+        let (gain, all) = (Stop::WithoutGain(6), Stop::After(6));
+        for left in [
+            &[7, 9, 5, 2, 1, 1, 2, 1][..],
+            &[4, 6, 6, 6, 6, 3, 4, 1, 1, 1],
+            &[6, 5, 6, 5, 3, 3, 1],
+            &[7, 6, 8, 6, 5, 3, 3, 2, 1],
+        ] {
+            assert!((1..=left.len()).all(|n| !gain.reached(&left[..n])));
+            assert!(all.reached(left), "{left:?}");
+        }
+        let diverges = [2, 5, 13, 49, 116, 253, 400];
+        assert!(!gain.reached(&diverges[..6]));
+        assert!(gain.reached(&diverges));
+        // An equal count is no gain, and no round is allowed with a limit of 0.
+        assert!(gain.reached(&[3, 3, 3, 3, 3, 3, 3]));
+        assert!(Stop::WithoutGain(0).reached(&[3]));
+        assert!(Stop::After(0).reached(&[3]));
     }
 }

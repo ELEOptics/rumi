@@ -13,7 +13,8 @@ mod surface;
 use rumi_core::units::Point3;
 use rumi_mesh::SurfaceMesh;
 use rumi_mesh_tet::{
-    DEFAULT_RADIUS_EDGE, Recovered, TetError, recover, recover_split, refine_frozen,
+    DEFAULT_RADIUS_EDGE, Recovered, SearchLimits, TetError, recover, recover_split,
+    recover_split_within, refine_frozen,
 };
 
 /// What the restoring step leaves: `None` when no face is left (the cap at the input's node count stops the
@@ -120,6 +121,45 @@ fn the_round_cap_refuses_with_its_count() {
         e.to_string(),
         "1 interior faces are not locally Delaunay after 1 subsegment-split rounds"
     );
+}
+
+#[test]
+fn a_round_that_leaves_fewer_faces_does_not_count_in_the_mesher() {
+    // oracle: property CR #3689: `recover_split_within` gives up after that many rounds in a row that leave no fewer faces
+    // than the fewest so far. Under a limit of 1, which `the_round_cap_refuses_with_its_count` shows to be one round too
+    // few for `recover_split`, this surface's faces go 4, 1, 0: each round leaves fewer, so it is the mesh of 6 rounds.
+    let surface = surface::read_dump("triplet-2816");
+    let all = recover_split(&surface, &[], 6).expect("recovers with split rounds");
+    let within = recover_split_within(&surface, &[], 1, SearchLimits::default())
+        .expect("recovers while rounds help");
+    assert_eq!(within.mesh, all.mesh);
+    assert_eq!(within.steiner, all.steiner);
+}
+
+#[test]
+fn rounds_that_do_not_help_end_at_the_limit_with_its_value() {
+    // oracle: property CR #3689: the limit is on rounds in a row that leave no fewer faces, and the refusal has the faces, the
+    // rounds and the limit; measurement the faces this surface's rounds leave go down to 1 after round 1 and stay there
+    // until round 6 leaves none
+    let surface = surface::read_dump("cooke4-0.01");
+    let within = |n| recover_split_within(&surface, &[], n, SearchLimits::default());
+    let e = within(4).unwrap_err();
+    assert_eq!(
+        e,
+        TetError::SplitsStalled {
+            faces: 1,
+            rounds: 5,
+            limit: 4
+        }
+    );
+    assert_eq!(
+        e.to_string(),
+        "1 interior faces are not locally Delaunay after 5 subsegment-split rounds, and 4 in a row did not lower the number"
+    );
+    let all = recover_split(&surface, &[], 6).expect("recovers in 6 rounds");
+    for n in [5, rumi_mesh_tet::DEFAULT_STALLED_ROUNDS, u32::MAX] {
+        assert_eq!(within(n).expect("recovers").mesh, all.mesh, "{n}");
+    }
 }
 
 /// By hand, in release: nist ftc_08 ap242-e2's surface at its fetched-tier size, a fetched-tier part (ADR-0034) whose dump is not

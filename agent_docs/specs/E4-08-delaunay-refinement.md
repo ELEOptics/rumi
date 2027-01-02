@@ -15,6 +15,8 @@
   "Approve, cap 8", 2026-12-18, relayed by the director)
 - Amended 2026-12-23: a split round of step 1 splits the subsegments that pin a remaining face, and the encroached ones only
   when none does (CR [#3419], decided by the director under the user's delegation of 2026-12-23; ADR-0091)
+- Amended: CR [#3689] (the user approved the sentences on 2027-01-01): in the in-house mesher, step 1's split rounds end after a number of them in a row that do not help,
+  which the caller can set
 - Source: Shewchuk, "Tetrahedral Mesh Generation by Delaunay Refinement", Proc. 14th Annual Symposium on Computational
   Geometry (1998): the encroachment rules, the subsegment midpoint and concentric shells, the subfacet split, the
   radius-edge bound above 2 and its termination argument; Cheng, Dey, Shewchuk, *Delaunay Mesh Generation* (2012), ch. 8,
@@ -32,6 +34,9 @@
   - `recover_split(surface: &SurfaceMesh, protected: &[&str], max_rounds: usize) -> Result<Recovered, TetError>` (step 1's
     split rounds, CR [#3223]); `TetError` gains `NotDelaunayAfterSplits { faces: usize, rounds: usize }`; the cap is
     `rumi_core::tolerance::RESTORE_SPLIT_ROUNDS` (6, count)
+  - `recover_split_within(surface: &SurfaceMesh, protected: &[&str], max_rounds: u32, limits: SearchLimits) -> Result<Recovered,
+    TetError>` (the frozen mesher's, CR [#3689]): `max_rounds` counts only rounds in a row without gain (step 1);
+    `DEFAULT_STALLED_ROUNDS` (12, count); `TetError` gains `SplitsStalled { faces: usize, rounds: usize, limit: u32 }`
   - Predicates used, from `rumi-predicates`: `orient3d`, `insphere_sos` (E4-06), `insphere`. No new predicate.
   - `rumi-validate` gains `Check::ConstrainedDelaunay` and `constrained_delaunay(&VolumeMesh) -> Report` (E4-02, item
     [#1781]), beside `Check::ALL`, not in it (ADR-0021).
@@ -114,8 +119,8 @@ does).
    point (no `orient3d` Negative), so `locate` cannot cycle on a valid store that is not Delaunay (CR [#2030]). A face that
    remains is counted: `NotDelaunay { faces }`. **Split rounds** (CR [#3223]): a face that remains is pinned by walls (all five
    nodes of its pair on the recovered surface, its flip would remove a subfacet or a subsegment), and a subsegment at one
-   of those nodes is encroached. `recover_split`, which the frozen mesher calls in place of `recover` with
-   `RESTORE_SPLIT_ROUNDS`, runs this step on a copy after each recovery; while faces remain it splits the
+   of those nodes is encroached. `recover_split`, which the frozen mesher calls in place of `recover` as
+   `recover_split_within`, runs this step on a copy after each recovery; while faces remain it splits the
    subsegments that pin one: each edge of a remaining face that the segment between the apexes of its two tets does not pass
    strictly inside, by exact `orient3d`. With none at any remaining face, it splits every subsegment at a node of a remaining
    face pair that a vertex of the tets around either end strictly encroaches (inside its diametral ball, decided as "The
@@ -130,7 +135,10 @@ does).
    `steiner` (E4-07), so the frozen contract (E4-09: refinement splits no subsegment or subfacet) holds. After
    `max_rounds` rounds, or when no subsegment at the remaining faces can be split, faces still left are
    `NotDelaunayAfterSplits { faces, rounds }` ("N interior faces are not locally Delaunay after R subsegment-split
-   rounds"); with no round made, `refine`'s own `NotDelaunay { faces }` stands. Measured (CR [#3419]): nist ftc_08
+   rounds"); with no round made, `refine`'s own `NotDelaunay { faces }` stands. `recover_split_within` has no limit on all
+   rounds. It ends after `max_rounds` rounds in a row that leave no fewer faces than the fewest left so far, as
+   `SplitsStalled { faces, rounds, limit }` (CR [#3689]). It ends always, because the number of faces is whole and has to fall
+   at least once in every `max_rounds` rounds. Measured (CR [#3419]): nist ftc_08
    ap242-e2 leaves 11 faces, and none after one round of 11 splits; ftc_08 rc 8, then 2, then none (6 and 1 splits); stc_08
    ap242-e3 14, 2, 1, 1, then none (13, 2, 1 and 1 splits); stc_10 ap242-e2 1, then none (1 split);
    `fixtures/repro/triplet-2816` 4, then 1, then none (1 split each). A flip never changes a patch's outline, plane or tag, except that two
@@ -487,6 +495,7 @@ test; a new `rumi-core::tolerance` constant, a new `rumi-predicates` function an
 [#3223]: https://github.com/ELEOptics/rumi/issues/3223
 [#3294]: https://github.com/ELEOptics/rumi/issues/3294
 [#3343]: https://github.com/ELEOptics/rumi/issues/3343
+[#3689]: https://github.com/ELEOptics/rumi/issues/3689
 [#3419]: https://github.com/ELEOptics/rumi/issues/3419
 [#3522]: https://github.com/ELEOptics/rumi/issues/3522
 [#3531]: https://github.com/ELEOptics/rumi/issues/3531

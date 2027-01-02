@@ -114,17 +114,20 @@ pub fn recover(surface: &SurfaceMesh, protected: &[&str]) -> Result<Recovered, T
         protected,
         None,
         crate::DEFAULT_SEARCH_STEPS_PER_TET,
+        &mut None,
     )
 }
 
 /// [`recover`], with step 6.0's patches `carried` from an earlier recovery whose surface `surface` is, split (ADR-0056:
 /// a patch is computed once; a rounded Steiner point off its plane does not split it). `None` computes them.
-/// `limit` is [`crate::SearchLimits::find_steps_per_tet`], for every search made here.
+/// `limit` is [`crate::SearchLimits::find_steps_per_tet`], for every search made here. `refused` gets the plane of the patch
+/// that an `UnrecoverableFacet` is about.
 pub(crate) fn recover_carried_within(
     surface: &SurfaceMesh,
     protected: &[&str],
     carried: Option<Patches>,
     limit: u32,
+    refused: &mut Option<[usize; 3]>,
 ) -> Result<Recovered, TetError> {
     let invalid = |detail: String| TetError::InvalidSurface { detail };
     if surface.shells.len() != 1 {
@@ -180,7 +183,13 @@ pub(crate) fn recover_carried_within(
         protected,
         &mut steiner,
         limit,
-    )?;
+    )
+    .inspect_err(|e| {
+        if let TetError::UnrecoverableFacet { nodes, .. } = e {
+            let is = |p: &&Patch| p.triangles.iter().any(|&t| sorted3(t) == *nodes);
+            *refused = found.patches.iter().find(is).map(|p| p.plane);
+        }
+    })?;
     let tris: Vec<[u32; 3]> = work
         .boundary
         .values()
@@ -237,6 +246,7 @@ pub(crate) fn recover_carried(
         protected,
         carried,
         crate::DEFAULT_SEARCH_STEPS_PER_TET,
+        &mut None,
     )
 }
 

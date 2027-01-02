@@ -21,9 +21,11 @@ use std::io::Write as _;
 use std::path::Path;
 
 use rumi_brep::{Brep, FaceId, SolidId};
+#[cfg(test)]
+use rumi_core::tolerance::RESTORE_SPLIT_ROUNDS;
 use rumi_core::tolerance::{
     AngTol, DistTol, GRADE_SLOPE, MESH_CHORD, OVERLAY_MIN_ANGLE, OVERLAY_POINT_BUDGET,
-    RESTORE_SPLIT_ROUNDS, SHARED_SPLIT_ROUNDS, SHARED_SWAP_ROUNDS, WALL_SPLIT_ROUNDS,
+    SHARED_SPLIT_ROUNDS, SHARED_SWAP_ROUNDS, WALL_SPLIT_ROUNDS,
 };
 use rumi_core::units::{Angle, Ratio};
 use rumi_core::{Error, Length};
@@ -38,8 +40,8 @@ use rumi_mesh_tet::recover;
 #[cfg(test)]
 use rumi_mesh_tet::recover_split;
 use rumi_mesh_tet::{
-    DEFAULT_RADIUS_EDGE, Search, SearchLimits, TetError, improve, recover_split_within,
-    refine_restored_graded_within, restore_walls,
+    DEFAULT_RADIUS_EDGE, DEFAULT_STALLED_ROUNDS, Search, SearchLimits, TetError, improve,
+    recover_split_within, refine_restored_graded_within, restore_walls,
 };
 use rumi_parts::{CapFace, Frame, Part, PartSpec, Profile};
 use rumi_predicates::{Orientation, orient3d};
@@ -133,6 +135,10 @@ pub struct Settings {
     /// The most wall swaps the boundary check undoes at one point while it looks for the order that gives the surface back, at least 1; `None` is
     /// [`DEFAULT_PUT_BACKS`].
     pub max_put_backs: Option<u32>,
+    /// The most rounds in a row that bring the recovery of a solid's surface no further, at least 1; `None` is
+    /// `rumi_mesh_tet::DEFAULT_STALLED_ROUNDS`. Each round splits edges of the surface and recovers it again, so a round costs as much as
+    /// the first recovery. A round that helps starts the count again.
+    pub max_stalled_rounds: Option<u32>,
 }
 
 /// The default of [`Settings::max_put_backs`] (count): it covers every order at a point with up to 8 triangles, at most
@@ -144,6 +150,7 @@ pub const DEFAULT_PUT_BACKS: u32 = 10_000;
 struct Searches {
     tet: SearchLimits,
     put_backs: u32,
+    stalled_rounds: u32,
 }
 
 impl Default for Searches {
@@ -209,6 +216,7 @@ impl Settings {
             ("max_find_steps_per_tet", self.max_find_steps_per_tet),
             ("max_place_steps_per_tet", self.max_place_steps_per_tet),
             ("max_put_backs", self.max_put_backs),
+            ("max_stalled_rounds", self.max_stalled_rounds),
         ] {
             if given == Some(0) {
                 return bad(format!("{name}: 0 must be at least 1"));
@@ -238,6 +246,7 @@ impl Settings {
                     .unwrap_or(tet.place_steps_per_tet),
             },
             put_backs: self.max_put_backs.unwrap_or(DEFAULT_PUT_BACKS),
+            stalled_rounds: (self.max_stalled_rounds).unwrap_or(DEFAULT_STALLED_ROUNDS),
         }
     }
 
@@ -416,6 +425,7 @@ impl Settings {
             ("max_find_steps_per_tet", self.max_find_steps_per_tet),
             ("max_place_steps_per_tet", self.max_place_steps_per_tet),
             ("max_put_backs", self.max_put_backs),
+            ("max_stalled_rounds", self.max_stalled_rounds),
         ] {
             if let Some(n) = given {
                 params[name] = n.into();
@@ -492,6 +502,9 @@ fn tet_error(e: TetError) -> Error {
             };
             format!("{name}, {limit}: {e}. Another size_mm may avoid it")
         }
+        TetError::SplitsStalled { limit, .. } => format!(
+            "max_stalled_rounds, {limit}: {e}. A larger max_stalled_rounds tries longer, and another size_mm may avoid it"
+        ),
         _ => e.to_string(),
     };
     Error::Failed {
@@ -2281,12 +2294,16 @@ fn split_to_recover(
     let most = SPLIT_ROUNDS.with(std::cell::Cell::get).unwrap_or(most);
     let bound = Length::new(max_edge.value() * INTERIOR_SIZE_BAND);
     let limit = truth.and_then(|t| t.limit);
-    let searches = truth.map_or_else(Searches::default, |t| t.searches).tet;
+    let Searches {
+        tet: searches,
+        stalled_rounds,
+        ..
+    } = truth.map_or_else(Searches::default, |t| t.searches);
     let mut rounds = 0;
     loop {
         let max_nodes = most_nodes(surface.nodes.len(), limit);
-        let recovered = recover_split_within(surface, &[], RESTORE_SPLIT_ROUNDS, searches)
-            .map_err(tet_error)?;
+        let recovered =
+            recover_split_within(surface, &[], stalled_rounds, searches).map_err(tet_error)?;
         let restored = restore_walls(&recovered, max_nodes)
             .map_err(|e| NodeLimit::named(limit, e, tet_error))?;
         let past = match truth {
@@ -5428,6 +5445,71 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Given the surface of `fixtures/repro/cooke4-0.01.txt`, whose split rounds 2 to 5 leave as many faces as round 1; when at most 4 or 5
+    /// rounds in a row may not help; then 4 stops it, and the text has the setting, its value and what a larger one does, and 5 gives
+    /// the mesh of none given.
+    /// oracle: spec E8-01, `max_stalled_rounds`: `invalid_mesh`, naming the setting and its value
+    #[test]
+    fn rounds_that_do_not_help_name_their_setting() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/repro/cooke4-0.01.txt"
+        );
+        let mut surface = SurfaceMesh::default();
+        for line in std::fs::read_to_string(path).expect("the fixture").lines() {
+            let w: Vec<&str> = line.split(' ').collect();
+            let number = |i: usize| w[i].parse::<usize>().expect("a number");
+            let mm = |i: usize| f64::from_bits(u64::from_str_radix(w[i], 16).expect("hex"));
+            match w[0] {
+                "n" => surface.nodes.push(point_of([mm(1), mm(2), mm(3)])),
+                "t" => (surface.boundary.entry(w[1].into()).or_default()).push([
+                    number(2),
+                    number(3),
+                    number(4),
+                ]),
+                "s" => {
+                    surface.genus.push(w[1].parse().expect("a genus"));
+                    surface
+                        .shells
+                        .push(w[2..].iter().map(|t| (*t).to_string()).collect());
+                }
+                other => panic!("{other}"),
+            }
+        }
+        // The solid only carries the limits: none of its faces has a tag of the surface.
+        let other = tube("other", 0.0);
+        let made = |max_stalled_rounds| {
+            let settings = Settings {
+                max_stalled_rounds,
+                ..Settings::default()
+            };
+            let chord = sized_chord(Length::new(1.0));
+            let truth =
+                Truth::new(&other.brep, 0, chord, &BTreeMap::new()).searching(settings.searches());
+            split_to_recover(
+                &mut surface.clone(),
+                &BTreeSet::new(),
+                Length::new(1e3),
+                Some(&truth),
+            )
+            .map(|(recovered, ..)| recovered.mesh)
+        };
+        let Err(Error::Failed {
+            what: "mesh-tet",
+            detail,
+        }) = made(Some(4))
+        else {
+            panic!("4 rounds are too few");
+        };
+        assert_eq!(
+            detail,
+            "max_stalled_rounds, 4: 1 interior faces are not locally Delaunay after 5 subsegment-split rounds, and 4 in a row did not \
+             lower the number. A larger max_stalled_rounds tries longer, and another size_mm may avoid it"
+        );
+        let none = made(None).expect("recovers");
+        assert_eq!(made(Some(5)).expect("recovers"), none);
     }
 
     /// Given a plate whose thin walls get finer elements; when one of the three searches is stopped at its limit; then the plate is made

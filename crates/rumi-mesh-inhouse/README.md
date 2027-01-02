@@ -126,10 +126,10 @@ One or several solids per model. Several solids become one bonded mesh (below).
   a wall quad the volume stage leaves on its other diagonal (spec E4-09's wall swap) with a triangle past its face's
   chord is split at the true-surface point nearest that diagonal's midpoint and the surface recovered again, for at most
   `WALL_SPLIT_ROUNDS` rounds, before the one refinement (CR #3488); a bonded face is never split, and a quad still past after the rounds is kept (#3364).
-- `Settings { min_angle, surface_angle, growth, thin_walls, max_nodes, max_face_points, max_find_steps_per_tet, max_place_steps_per_tet, max_put_backs }`, `mesh_step_set(.., &Settings, ..)` and `mesh_parts_run_set(.., &Settings, ..)` (row
+- `Settings { min_angle, surface_angle, growth, thin_walls, max_nodes, max_face_points, max_find_steps_per_tet, max_place_steps_per_tet, max_put_backs, max_stalled_rounds }`, `mesh_step_set(.., &Settings, ..)` and `mesh_parts_run_set(.., &Settings, ..)` (row
   `settings`): the caller's settings besides the size and the chords. The entries above are these with `Settings::default()`. `Settings::check`
   refuses a value out of its range as `Failed { what: "setting" }`, naming the setting. `params.json` has a setting only when it is given (`surface_angle_rad`,
-  `growth`, `thin_walls`, `max_nodes`, `max_face_points` and the three below), so the default keeps its id; `min_angle_deg` is always there. `min_angle` also is the angle the overlay aims for
+  `growth`, `thin_walls`, `max_nodes`, `max_face_points` and the four below), so the default keeps its id; `min_angle_deg` is always there. `min_angle` also is the angle the overlay aims for
   (`interface::overlay_angled`), which refuses a triangle only under 20 degrees, or under `min_angle` where that is less. Any surface triangle under a
   `min_angle` other than the default 20 is kept and warned of (`Settings::angle_text`, in `mesh_notes.json` and `run_warnings`). Tested by `tests/settings.rs`.
   Ranges, reasons, gain and cost: `docs/agent-guide.md`, "Settings of a mesh". `max_nodes` is the whole mesh's: bonded solids share it (`SharedNodes`),
@@ -137,6 +137,8 @@ One or several solids per model. Several solids become one bonded mesh (below).
   `max_face_points` is `rumi_mesh_surf`'s `max_points_per_face` and the overlay's budget. Tested by `tests/limits.rs`.
   `max_find_steps_per_tet` and `max_place_steps_per_tet` are `rumi_mesh_tet::SearchLimits`, and `max_put_backs` (`DEFAULT_PUT_BACKS`) ends the boundary check's search
   for the order in which one point's wall swaps are undone. They guard against searches that don't end, and the error names the one reached. Tested by `tests/search_limits.rs` and beside the code.
+  `max_stalled_rounds` is `recover_split_within`'s `max_rounds` (CR #3689): a solid's recovery gives up after that many split rounds in a row that do not help, and
+  the error names it. Tested by `tests/stalled_rounds.rs` and beside the code.
 - Solids that may bond, directly or through others (`facing_groups`), are meshed under one surface size field (row
   graded-surface): each solid's first pass gives its thin walls, and where the group has any, every solid of it is meshed
   again under the walls of all of them (`tests/bonded_thin_wall.rs`), so a shared edge is graded alike on both sides. A
