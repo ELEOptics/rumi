@@ -1,7 +1,7 @@
 # Plan #3698: The STEP reader refuses a closed B-spline side with two poles
 
 Status: approved 2027-01-01
-Branch: `plan/3698-two-pole-side-refused` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row BF
+Branch: `plan/3698-two-pole-side-refused` PR: #3699 Depends on: none Roadmap: `agent_docs/roadmap.md`, row BF
 Course check: none — one milestone of one item, whose guard is already tried. Switch signal: with the guard an existing `rumi-step` test fails, or one of the 33 fetched NIST files reads differently
 
 ## Problem
