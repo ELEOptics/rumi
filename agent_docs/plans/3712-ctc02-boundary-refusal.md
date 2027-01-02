@@ -1,7 +1,7 @@
 # Plan #3712: Why the last check refuses NIST ctc_02 ap203 at size 0.035
 
 Status: approved 2027-01-02
-Branch: `plan/3712-ctc02-boundary-refusal` PR: #<pr> Depends on: none Roadmap: `agent_docs/roadmap.md`, row BG
+Branch: `plan/3712-ctc02-boundary-refusal` PR: #3715 Depends on: none Roadmap: `agent_docs/roadmap.md`, row BG
 Course check: none — one milestone that writes a record, no production code. Switch signal: two probe runs end with the differing triangles not traced to a step (kill criterion BG), or the first probe run's early checks pass while the plain run refuses
 
 ## Problem
