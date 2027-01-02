@@ -133,7 +133,7 @@ CalculiX. Proves: O1, O2
 | #3643 | The quad-rim functions of the Gmsh driver get a file of their own | the text after `# quad_rims` moves to `rims.py`, because one file cut at a marker needs a hand-written search at compile time; considered keeping the marker, ruled out because it buys nothing. Two unit tests get a scratch folder each (CR #3641) | `crates/rumi-mesh-gmsh/src/{mesh.py,rims.py,lib.rs}`, `crates/rumi-mesh-gmsh/README.md`, `agent_docs/oracles/gmsh.md` (core) | every run's script is the same text as before; the two tests pass when they run together | |
 | #3645 | `inspect`'s request schema says which runs it refuses | one clause on `mesh_run_id`'s doc comment, the schema's text, because the spec and the guides say it already; considered leaving it to the error text, ruled out because the caller reads the schema first | `crates/rumi-cli/src/tools.rs` | the schema of `inspect` names the refused runs | |
 
-### M2: The structural run on the joined Cooke GitHub: `P3571 M2: The structural run on the joined Cooke`
+### M2: The structural run on the joined Cooke ✅ done 2027-01-02 GitHub: `P3571 M2: The structural run on the joined Cooke`
 
 Demo: `rumi structural_static` on M1's thermal run; the table of mean `u_z` against the band and CalculiX's largest
 difference. Proves: O3
@@ -217,3 +217,5 @@ One bullet per entry (bare lines render as one paragraph).
 - 2027-01-01 headless: A4 alone takes 16.8 minutes (11.9 of CPU time, load average 4 to 18), not the six estimated in CR #3664 and over the plan's ten. It stays in every gate unchanged; what is left is #3704, outside this plan (row: Split, CR triage, commit order, wave dispatch).
 - 2027-01-02 headless: `Review M2` round 2: 1 blocking. CR #3708 (the mirror test's notes) accepted, in #3709, with the memory figure in `CONTRIBUTING.md`, found by searching the repo for the old solver's costs (row: Split, CR triage, commit order, wave dispatch).
 - 2027-01-02 headless: `Review M2` round 3: 1 blocking. CR #3710 (memory figures read on a loaded Mac) accepted, in #3711, with the backlog finding on the mirror's time. Measured again on a quiet Mac: A4 alone takes 10.2 minutes and 8.0 GB, not 16.8 and 4.8 (row: Split, CR triage, commit order, wave dispatch).
+- 2027-01-02 headless: `Review M2` round 4: 0 blocking, 2 backlog, both wordings in comments and captions. Not pulled in, as #3718: a fifth round over them would trip the review breaker and cost another gate (row: Milestone acceptance within the plan).
+- 2027-01-02 headless: M2 accepted: A4 and A5 have machine oracles (R9's band, CalculiX) and pass (row: Milestone acceptance within the plan).
