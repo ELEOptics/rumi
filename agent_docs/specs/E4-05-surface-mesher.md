@@ -22,6 +22,7 @@
 - Amended: CR [#3520]: the thin-wall cap's growth and limits are the caller's to set (`Grading`); the user asked for the settings on 2026-12-26 and approved the sentences on 2026-12-27
 - Amended: plan [#3559] ([#3653]): only the two endpoints of a `Singular` trim's segment map to the pole's vertex node (step 3); the user approved it on [#3633] (`accept` of CR [#3632]; ADR-0012)
 - Amended: CR [#3679] (the user approved the sentences on 2027-01-01): an edge may be off its face by its tolerance plus the chord (step 3, and the postcondition on nodes)
+- Amended: CR [#3691] (the user approved the sentence on 2027-01-01): a circumcentre on a node of its triangle counts as outside the face (step 6)
 - Source: Chew, "Constrained Delaunay triangulations", Algorithmica 4 (1989); Ruppert, "A Delaunay refinement
   algorithm for quality 2-dimensional mesh generation", J. Algorithms 18 (1995); Shewchuk, "Delaunay refinement
   algorithms for triangular mesh generation", Comput. Geom. 22 (2002); the sag of a chord on a circle of radius R,
@@ -407,7 +408,8 @@ key. A given tag equal to a generated one is `Failed`. `CONVENTIONS.md`, Meshes,
      point of `c` is in no kept triangle, each taken as closed, so a point on a side two kept triangles share is in the
      face, and a point on a boundary piece or on a vertex counts as outside: ADR-0075; a point within `COINCIDENT`, in the
      face's step-4 plane, of a side of its kept triangle that is a two-use piece (a piece of the face's cut or of a seam
-     edge, which the face uses at both ends of its period, step 3) is on that piece, CR [#3296]) or inside the diametral sphere of one of
+     edge, which the face uses at both ends of its period, step 3) is on that piece, CR [#3296]; and a point within `COINCIDENT`, in
+     the same plane, of a vertex of its kept triangle is on that vertex, CR [#3691]) or inside the diametral sphere of one of
      the triangle's own boundary pieces (the sphere whose diameter is the piece's chord; the triangle's three sides are
      the only pieces tested). The piece is:
      1. when `c` is in one or more of those spheres: the piece in whose sphere `c` is deepest (least squared distance from
@@ -623,7 +625,8 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
   circumcentre outside the face in no sphere splits the nearest piece, unless that piece is a two-use piece the
   circumcentre is across, and a circumcentre within `COINCIDENT` of a two-use piece counts as off the face (CR [#3296]:
   `refine.rs`'s `a_two_use_piece_is_asked_for_a_point_on_it_or_in_its_sphere_never_for_one_across_it`, and `lib.rs`'s
-  `a_ring_bore_settles_within_twelve_split_rounds` and `no_node_lands_a_hair_off_a_ring_cut`); a piece under `MESH_MIN_PIECE` is refused and
+  `a_ring_bore_settles_within_twelve_split_rounds` and `no_node_lands_a_hair_off_a_ring_cut`); so does one within `COINCIDENT` of a
+  vertex of its triangle (CR [#3691]: `refine.rs`'s `a_circumcentre_on_an_existing_node_goes_in_no_triangle`); a piece under `MESH_MIN_PIECE` is refused and
   the mesh still returns; a corner under the floor between two constraint edges asks for none of its pieces (CR [#3377]:
   `small_angle.rs`'s `a_corner_under_the_floor_does_not_ask_for_its_pieces`, and the fetched
   `rumi-mesh-inhouse/tests/round_cap.rs`, stc_10 ap242-e2's surfaces inside the round cap); the round cap is `Failed` and names the face and the cap (a test with the cap set to 1 on barrel at 20 degrees, where
@@ -716,4 +719,5 @@ second; each fixture in the debug test build in under 60 s, the Cooke last; the 
 [#3633]: https://github.com/ELEOptics/rumi/issues/3633
 [#3653]: https://github.com/ELEOptics/rumi/issues/3653
 [#3541]: https://github.com/ELEOptics/rumi/issues/3541
+[#3691]: https://github.com/ELEOptics/rumi/issues/3691
 [#3679]: https://github.com/ELEOptics/rumi/issues/3679
