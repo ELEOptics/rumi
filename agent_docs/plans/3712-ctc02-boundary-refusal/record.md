@@ -92,7 +92,8 @@ any input the trial should refuse and does not.
 - **Smallest failing test:** the twelve-node input above, expected to pass; with it, a point moved off its edge and a
   flipped triangle, both still refused.
 - **Done when:** the twelve-node test passes, and the part's boundary at 0.035 passes with both of #3693's nodes still
-  present.
+  present: the saved one (`~/.cache/rumi-3713/part/`, "Commands"), or one made again with the clone under "Commands" at
+  9a27be87 and this folder's `probe.patch`, because `main` loses one of the two nodes once #3693 lands.
 - **Relation to #3693:** its one-node prototype alone makes the part mesh (#3694), so "the part meshes" would not show
   this fix, and the check would still refuse the twelve nodes.
 - **Order:** after #3571 (row AY), which edits the same `lib.rs`.
