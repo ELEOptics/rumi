@@ -1,6 +1,6 @@
 # Plan #3712: Why the last check refuses NIST ctc_02 ap203 at size 0.035
 
-Status: approved 2027-01-02
+Status: done 2027-01-02
 Branch: `plan/3712-ctc02-boundary-refusal` PR: #3715 Depends on: none Roadmap: `agent_docs/roadmap.md`, row BG
 Course check: none — one milestone that writes a record, no production code. Switch signal: two probe runs end with the differing triangles not traced to a step (kill criterion BG), or the first probe run's early checks pass while the plain run refuses
 
@@ -119,3 +119,6 @@ Each spike is one worker run; what it has not measured by then goes in the recor
 - 2027-01-02 headless: review M1 round 2, 0 blocking; backlog #3723 into M1 (row: milestone acceptance within the plan).
 - 2027-01-02 headless: review M1 round 3 says 0 blocking, nothing pulled in; CRs #3716, #3719 and #3720 resolved.
 - 2027-01-02 headless: M1 accepted; every oracle is a machine's: the same check passes with one diagonal put back and refuses with both changed, and the diff has no file under `crates/` or `fixtures/` (row: milestone acceptance within the plan).
+- 2027-01-02 headless: nothing to catch up, `origin/main` (9a27be87) is an ancestor. `CLAUDE.md` commands re-verified: the gates, `scripts/push.sh` and `rumi tools` ran, Gmsh 4.15.2 imports on the venv's `PATH`, `ccx`, cargo-deny 0.20.2 and `uv` are present, hooks path `.githooks`, and the named scripts, servers and docs exist; `scripts/setup.sh` and the Onshape script were not run.
+- 2027-01-02 headless: Status done, row BG marked done in the roadmap (row: milestone acceptance within the plan).
+- 2027-01-02 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
