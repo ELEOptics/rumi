@@ -1,5 +1,5 @@
 diff --git a/crates/rumi-mesh-inhouse/src/lib.rs b/crates/rumi-mesh-inhouse/src/lib.rs
-index 2666a107..009d9931 100644
+index 2666a107..aa720acd 100644
 --- a/crates/rumi-mesh-inhouse/src/lib.rs
 +++ b/crates/rumi-mesh-inhouse/src/lib.rs
 @@ -1103,6 +1103,113 @@ fn surface_or_legal_swap(
@@ -335,7 +335,7 @@ index 2666a107..009d9931 100644
              #[cfg(test)]
              REFINEMENTS.with(|n| n.set(n.get() + 1));
              let growth = truth.map_or(GRADE_SLOPE, |t| t.growth);
-@@ -6648,3 +6824,242 @@ fn a_failed_run_is_run_again_only_where_the_cap_changed_a_surface() {
+@@ -6648,3 +6824,248 @@ fn a_failed_run_is_run_again_only_where_the_cap_changed_a_surface() {
          );
      }
  }
@@ -549,6 +549,12 @@ index 2666a107..009d9931 100644
 +        };
 +        eprintln!("PROBE two quads: splits {:?}, reported {:?}", check(&splits), check(&reported));
 +        check(&splits).expect("the splits pass");
++        // Either quad's other diagonal alone: B's quad is triangles 6 and 7 of the lists, C's is 1 and 2.
++        for (quad, at) in [("B", 6), ("C", 1)] {
++            let mut one = splits.clone();
++            one[at..at + 2].copy_from_slice(&reported[at..at + 2]);
++            check(&one).unwrap_or_else(|e| panic!("{quad}'s diagonal alone passes: {e}"));
++        }
 +        check(&reported).expect("the other diagonals are the same surface");
 +    }
 +

@@ -36,21 +36,22 @@ triangles (thirteen of `brep:368`, three of `brep:23`). Only two diagonals diffe
 | With B's and C's other diagonals | `boundary: the volume mesh's boundary triangles are not the surface mesh's split at recover's points` |
 | The same, with the trial below | passes |
 
-- With B's diagonal alone, or C's alone, it passes (`probe_real_coordinates` in the exploration file).
+- With B's diagonal alone, or C's alone, it passes (the same test asserts both, before the assertion that fails).
 - Nodes: 0 (244.1519052166051, 71.3301666957412, -167.46752343980654), 1 (244.1307549706447, 71.19599224449951,
   -168.07318724012484), 2 (244.14089788818777, 71.33852427736186, -167.79168972113638), 3 (244.14626813670336,
   71.32068668240689, -167.62995416954195), 4 (244.143611246698, 71.33642028860311, -167.71007129367368),
   5 (244.14776043182485, 71.20153866997458, -167.58621454656276); added: 6 to 11, in the test.
 - It reproduces at the check only, **not through `recover`**. A search of random small solids (icosahedra, octahedra,
-  twisted prisms; 62,783, 15,118 and 93 of them needed added points) gave no refusal. A cut-out of the part is not a
-  closed solid, so `recover` cannot run on it.
+  twisted prisms) gave no refusal (the search is not in the repository; how many solids needed added points: not
+  logged). A cut-out of the part is not a closed solid, so `recover` cannot run on it.
 - Rounding it to tidy numbers was tried and dropped: rounded versions that fail did so only by an exact-arithmetic
-  accident (moving one coordinate by 1.5e-15 changed the answer), so the test keeps the dump's numbers.
+  accident (moving one coordinate by a rounding-sized step changed the answer; the step: not logged), so the test keeps
+  the dump's numbers.
 
 ## The whole differing set
 
 The dump's surface with all 55 added points split into their edges, against `Recovered::patches` over the whole part
-(`scripts/replay_all.py`). A group is a set of triangles that replaces another set.
+(`replay_all.py`, beside this record). A group is a set of triangles that replaces another set.
 
 | | Dump | Part's saved boundary |
 | -- | -- | -- |
@@ -129,14 +130,15 @@ target/release/rumi-mesh-score dump "$PART" 40.846664490506456 "$OUT/plain"
 PROBE_DIR=$OUT/dump nice target/release/rumi-mesh-score one dump-at "$OUT/plain-0.txt" 40.846664490506456 alone
 PROBE_DIR=$OUT/part nice target/release/rumi-mesh-score one step "$PART" 0.035 alone
 PROBE_DIR=$OUT/dump nice cargo test --release -p rumi-mesh-inhouse probe_put_back -- --ignored --nocapture   # and part
+python3 agent_docs/plans/3712-ctc02-boundary-refusal/replay_all.py "$OUT/dump"   # "The whole differing set"; and part
 ```
 
 `probe_saved_boundaries` asks the check on the saved boundaries as they are. `PROBE_DIR` gets `surface.txt` (the
 `dump` format), `nodes-{recovery,swaps}.txt` and `boundary-{recovery,swaps}.txt` of the last attempt.
 
 The runs of this record are kept on MacMini1 in `~/.cache/rumi-3713/`: `plain-0.txt`, `dump/`, `part/` (with
-`run.log` and `putback.log`), and `scripts/` (the analysis scripts behind the replay, plane and area figures;
-their logs are in `dump/`).
+`run.log` and `putback.log`), and `scripts/` (scripts behind A's areas and the neighbours' angles; their logs are in
+`dump/`). Those scripts are not in the repository.
 
 ## Where the check gives up
 
@@ -156,10 +158,10 @@ edge 28444 - 236776.) All four triangles are `brep:368`:
 
 The three near the refused point (#3713). A does not contribute to the refusal: the twelve-node input leaves it out.
 
-All 49 added points within 2 mm of point 235769 lie on an edge of the triangles as split so far (distance at most
-1.5e-14 mm), none inside a face. Replaying those edge splits on the surface gives the "splits" column. All four nodes of
-each quad lie within 2.2e-14 mm of the surface triangle's plane, and each triangle's neighbours are 0.08 to 1.01
-degrees off it, so each is a patch of its own.
+All 55 added points lie on an edge of the triangles as split so far (distance at most 1.42e-14 mm,
+`replay_all.py`), none inside a face. Replaying those edge splits on the surface gives the "splits" column. All four
+nodes of each quad lie within 2.2e-14 mm of the surface triangle's plane, and each triangle's neighbours are 0.08 to 1.01
+degrees off it (from a script not in the repository), so each is a patch of its own.
 
 | | A | B | C |
 | -- | -- | -- | -- |
@@ -169,6 +171,8 @@ degrees off it, so each is a patch of its own.
 | Recovery's signed areas (mm2) | 1.716364e-3, 1.026090e-3 | 8.929693e-4, 1.441671e-3 | 7.664869e-4, 5.174435e-4 |
 | The splits' signed areas (mm2) | 1.591061e-3, 1.151393e-3 | 1.003504e-3, 1.331136e-3 | 7.433784e-4, 5.405520e-4 |
 | Sum, both ways (mm2) | 2.742454083363e-3 | 2.334640493586e-3 | 1.283930358098e-3 |
+
+B's and C's areas follow from the twelve nodes in `probe.patch`; A's are from a script not in the repository.
 
 Coordinates of the other nodes (mm): 174854 (244.14090, 71.33852, -167.79169), 235738 (244.14092, 71.30697,
 -167.78622), 235771 (244.13757, 71.27044, -167.88068), 235772 (244.13730, 71.28791, -167.89165).
@@ -196,6 +200,7 @@ PROBE_DIR=$OUT/dump PROBE_TRIAL=1 cargo test --release -p rumi-mesh-inhouse --li
 ```
 
 The patch also prints every patch that step 6.3 re-triangulates (`PROBE step 6.3`, with `PROBE_DIR` set). Kept in
-`~/.cache/rumi-3714/` on MacMini1: `dump/` (that run), `scripts/` (`replay_all.py`, `whole.py`, `subset.py`,
-`picture.py`), the replay logs, and `lib-exploration.rs` (the search and cut-down tests, not in the patch).
-`point.png`: `uv run --with matplotlib python3 scripts/picture.py scripts/replay_all.py dump point.png`.
+`~/.cache/rumi-3714/` on MacMini1: `dump/` (that run), `scripts/` (`whole.py`, `subset.py`, `picture.py`), the
+replay logs, and `lib-exploration.rs` (the search and cut-down tests, not in the patch).
+`point.png` was drawn by `picture.py`, which is not in the repository:
+`uv run --with matplotlib python3 picture.py <this folder>/replay_all.py $OUT/dump point.png`.
