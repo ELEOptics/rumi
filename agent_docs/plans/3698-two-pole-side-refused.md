@@ -1,6 +1,6 @@
 # Plan #3698: The STEP reader refuses a closed B-spline side with two poles
 
-Status: approved 2027-01-01
+Status: done 2027-01-02
 Branch: `plan/3698-two-pole-side-refused` PR: #3699 Depends on: none Roadmap: `agent_docs/roadmap.md`, row BF
 Course check: none — one milestone of one item, whose guard is already tried. Switch signal: with the guard an existing `rumi-step` test fails, or one of the 33 fetched NIST files reads differently
 
@@ -113,3 +113,6 @@ The acceptance tests are written and passed in the item's one commit, never comm
 - 2027-01-01 headless: CR #3705 accepted, fix item #3707 added to M1; the pole the guard misses is backlog #3706 (row: Split, CR triage, commit order, wave dispatch).
 - 2027-01-02 headless: review M1 round 2 says 0 blocking, nothing pulled in; CR #3705 resolved by #3707.
 - 2027-01-02 headless: M1 accepted; every oracle is a machine's. O3 on 04376de3: 32 matched, 0 mismatched, 0 refused, 1 OCCT-refused (row: milestone acceptance within the plan).
+- 2027-01-02 headless: nothing to catch up, `origin/main` (053ccbbe) is an ancestor. `CLAUDE.md` commands re-verified: the gates, `rumi tools`, Gmsh on the venv's `PATH` and the corpus commands ran, and the named scripts and docs exist; `scripts/setup.sh` and the Onshape script were not run.
+- 2027-01-02 headless: Status done, row BF marked done in the roadmap (row: milestone acceptance within the plan).
+- 2027-01-02 headless: merge through merge.sh (row: Merge a plan PR that `director/merge.sh` accepts).
